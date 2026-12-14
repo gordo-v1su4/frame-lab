@@ -1,4 +1,6 @@
 import {hosted,saveBrowserResult} from "./result-storage";
+import { publicProject, publicClips } from "./redline";
+import { examples } from "./examples";
 import { inspectLocalVideos, fingerprint, localAudioGrid } from "./local-media";
 import { RackCoverage, rotationTimes, suiteCounts, MAX_LOCAL_DECKS } from "./rack";
 import { outputTime } from "./output-time";
@@ -90,6 +92,11 @@ interface Manifest {
   grid: { url: string; sha256: string; provenance: string };
 }
 let manifest: Manifest, baseGrid: Grid, buffer: AudioBuffer;
+const demoCount = () => hosted ? 10 : manifest.clips.length;
+const availableCount = () => localClips.length || demoCount();
+let demo: Awaited<ReturnType<typeof publicProject>> | undefined;
+let pendingMedia: AbortController | undefined;
+let downloaded: Clip[] = [];
 let localClips: Clip[] = [],
   localAudio: AudioBuffer | null = null,
   localAudioHash = "";
@@ -218,6 +225,7 @@ const clock = () =>
   playing ? offset + Math.max(0, audioOutputTime() - anchor) : offset;
 function controls(disabled: boolean) {
   for (const id of [
+    "example", "preset",
     "backend",
     "fx-workload", "fx-immediates", "fx-shared-bindings",
     "count",
@@ -242,6 +250,7 @@ function controls(disabled: boolean) {
   ])
     el<HTMLInputElement>(id).disabled = disabled;
   select("trigger").disabled = disabled || !!localAudio;
+  if (hosted) select("resolution").disabled = select("interpolation").disabled = true;
 }
 async function init() {
   manifest = await (
@@ -301,8 +310,15 @@ async function init() {
     .join(", ");
   el("trigger-media").textContent =
     `Trigger data · MIDI notes: ${notes} · Analyzed onsets (librosa, isolated stems + mix): ${analyzed} · plus vocal phrase starts and loudness peaks.`;
+  if (hosted) {
+    select("count").value = "2";
+    select("duration").value = "30";
+    select("interpolation").value = "original";
+    select("resolution").disabled = select("interpolation").disabled = true;
+    el("demo-note").textContent = "15 presets in Playback lab · Previews use two of ten public Redline clips. The recorded twelve-deck trials used separate desktop footage.";
+  }
   mediaStatus();
-  status.textContent = hosted ? "Choose videos and a soundtrack under Change media." :
+  status.textContent = hosted ? "Ready. Play loads Redline from Beatsmaxxer. Choose a preset or customize the run." :
     "Ready. Play starts audible music and independent musical patterns.";
 }
 function extendedGrid(seconds: number): Grid {
@@ -361,7 +377,7 @@ async function audioReady() {
     bufferUrl = "local";
     return;
   }
-  const url = usesRedline() ? midiEvents.sourceUrl : manifest.audio.url;
+  const url = hosted && demo ? demo.song.path : usesRedline() ? midiEvents.sourceUrl : manifest.audio.url;
   if (!buffer || bufferUrl !== url) {
     const bytes = await (await fetch(url)).arrayBuffer();
     const hash = Array.from(
@@ -399,6 +415,8 @@ function stopAudio() {
   }
 }
 async function cleanup() {
+  pendingMedia?.abort();
+  pendingMedia = undefined;
   playing = false;
   stopAudio();
   cancelAnimationFrame(raf);
@@ -406,6 +424,8 @@ async function cleanup() {
   const old = adapters;
   adapters = [];
   await Promise.allSettled(old.map((a) => a.dispose()));
+  downloaded.forEach(c => URL.revokeObjectURL(c.url));
+  downloaded = [];
   presenter?.dispose();
   presenter = null;
   fresh.forEach((o) => {
@@ -432,9 +452,13 @@ async function begin() {
   const id = ++runId;
   try {
     await cleanup();
+    if (id !== runId) return;
     if (hosted && (!localClips.length || !localAudio)) {
-      el("use-fixtures").closest("details")!.open = true;
-      throw new Error("Choose MP4 videos and a soundtrack under Change media to play here. Demo media is available in the local checkout.");
+      context ??= new AudioContext();
+      await context.resume();
+      status.textContent = "Checking the public Redline project…";
+      demo ??= await publicProject(midiEvents.sourceSha256);
+      if (id !== runId) return;
     }
     await audioReady();
     if (id !== runId) return;
@@ -446,7 +470,7 @@ async function begin() {
       throw new Error('The GPU renderer variable test requires the GPU texture bank');
     if (!fxEnabled && (fxImmediates || fxSharedBindings))
       throw new Error('Select the controlled effect workload before enabling its renderer variables');
-    if (backend === "libmedia" && localClips.length)
+    if (backend === "libmedia" && (hosted || localClips.length))
       throw new Error(
         "libmedia local-file ingestion is not yet verified; choose a scored adapter or use included media for its capability probe.",
       );
@@ -472,15 +496,23 @@ async function begin() {
     lastRaf = 0;
     const requested = Number(select("count").value);
     if (!Number.isInteger(requested) || requested < 1 || requested > MAX_LOCAL_DECKS ||
-        requested > (localClips.length || manifest.clips.length))
+        requested > availableCount())
       throw new Error(
         "Choose no more decks than the number of selected videos",
       );
-    clips = localClips.length
-      ? localClips.slice(0, Number(select("count").value))
-      : manifest.clips
-          .slice(0, Number(select("count").value))
-          .map((c) => c.variants[select("resolution").value]);
+    if (localClips.length) clips = localClips.slice(0, requested);
+    else if (hosted && demo) {
+      pendingMedia = new AbortController();
+      status.textContent = "Loading Redline clips…";
+      const loaded = await publicClips(demo, requested, pendingMedia.signal, n => {
+        if (id === runId) status.textContent = "Verified Redline clips · " + n + "/" + requested;
+      });
+      if (id !== runId) {
+        loaded.forEach(c => URL.revokeObjectURL(c.url));
+        return;
+      }
+      downloaded = clips = loaded;
+    } else clips = manifest.clips.slice(0,requested).map(c => c.variants[select("resolution").value]);
     if (isRemap() && select("interpolation").value === "rife4") {
       if (localClips.length)
         throw new Error(
@@ -750,7 +782,7 @@ async function begin() {
       schemaVersion: 3,
       backend,
       count: clips.length,
-      availableVideos: localClips.length || manifest.clips.length,
+      availableVideos: availableCount(),
       distinctVideos: new Set(clips.map(c => c.sha256)).size,
       resolution: localClips.length ? "custom" : select("resolution").value,
       seed,
@@ -844,10 +876,11 @@ async function begin() {
     }
     settings.mediaSource = localClips.length
       ? "browser-local files"
-      : "included fixtures";
+      : hosted ? "Beatsmaxxer public Redline" : "included fixtures";
     settings.clips = clips.map((c, i) => ({
       ...c,
-      url: c.url.startsWith("blob:") ? "local-video-" + (i + 1) : c.url,
+      url: hosted && !localClips.length && demo ? demo.clips[i].path :
+        c.url.startsWith("blob:") ? "local-video-" + (i + 1) : c.url,
     }));
     startAudio();
     status.textContent = `Playing ${clips.length} decks · ${backend}`;
@@ -1163,12 +1196,14 @@ el("suite").onclick = async () => {
   suiteCancelled = false;
   el<HTMLButtonElement>("suite").disabled = true;
   for (let trial = 0; trial < 3 && !suiteCancelled; trial++)
-    for (const count of suiteCounts(localClips.length || manifest.clips.length)) {
+    for (const count of suiteCounts(availableCount())) {
       const candidates = ["beatsmaxxer", "mediabunny", "gpu-bank"];
       const order = [...candidates.slice(trial), ...candidates.slice(0, trial)];
       for (const backend of order) {
         if (suiteCancelled) break;
         select("mode").value = "cuts";
+        select("fx-workload").value = "none";
+        select("fx-immediates").value = select("fx-shared-bindings").value = "off";
         select("trigger").value = "midi";
         modeControls();
         select("backend").value = backend;
@@ -1201,7 +1236,7 @@ const ready = init().catch((e) => {
 });
 
 function syncDeckOptions() {
-  const available = localClips.length || manifest.clips.length;
+  const available = availableCount();
   for (const option of select("count").options) option.disabled = Number(option.value) > available;
   const count = Number(select("count").value);
   for (const option of select("view").options)
@@ -1250,10 +1285,10 @@ function mediaStatus() {
   el("local-bpm-label").hidden = !localAudio;
   select("trigger").disabled = !!localAudio;
   if (hosted) {
-    el("use-fixtures").textContent = "Clear local media";
-    el("trigger-media").hidden = true;
-    el("media-summary").textContent = [localClips.length ? localClips.length + " MP4 selected" : "Choose 1–12 MP4s", localAudio ? "Audio ready" : "Choose audio"].join(" · ");
-    el("local-media-status").textContent = "Files stay in this browser session. Set the BPM for your audio. The Redline demo is available in the local checkout.";
+    el("use-fixtures").textContent = "Restore Redline";
+    el("trigger-media").hidden = !!localAudio;
+    el("media-summary").textContent = [localClips.length ? localClips.length + " local clips" : "Redline · 10 public clips", localAudio ? "Local audio" : "Redline soundtrack"].join(" · ");
+    el("local-media-status").textContent = "Public clips load on Play. Your own files stay in this browser session. Local audio uses energy and BPM instead of MIDI.";
   }
 }
 el<HTMLInputElement>("local-videos").onchange = async () => {
@@ -1280,7 +1315,7 @@ el<HTMLInputElement>("local-videos").onchange = async () => {
     // Drop any earlier selection so the status never describes stale clips.
     localClips.forEach((c) => URL.revokeObjectURL(c.url));
     localClips = [];
-    select("count").value = String(manifest.clips.length);
+    select("count").value = hosted ? "2" : String(manifest.clips.length);
     el<HTMLInputElement>("local-videos").value = "";
     mediaStatus();
     status.textContent = String(e);
@@ -1327,14 +1362,15 @@ el("use-fixtures").onclick = () => {
   if (busy || playing) return;
   localClips.forEach((c) => URL.revokeObjectURL(c.url));
   localClips = [];
-  select("count").value = String(manifest.clips.length);
+  select("count").value = hosted ? "2" : String(manifest.clips.length);
   localAudio = null;
   localAudioHash = "";
   bufferUrl = "";
   el<HTMLInputElement>("local-videos").value = "";
   el<HTMLInputElement>("local-audio").value = "";
   mediaStatus();
-  status.textContent = hosted ? "Local media cleared." : "Included media restored.";
+  restoredRun = null;
+  status.textContent = hosted ? "Redline restored." : "Included media restored.";
 };
 window.addEventListener("benchmark-leave-lab", () => {
   if (playing || busy) el<HTMLButtonElement>("reset").click();
@@ -1371,8 +1407,11 @@ window.addEventListener('benchmark-reload', async event => {
   if(!custom){localClips.forEach(c=>URL.revokeObjectURL(c.url));localClips=[];el<HTMLInputElement>('local-videos').value='';}
   if(report.signal!=='local-energy'){localAudio=null;localAudioHash='';bufferUrl='';el<HTMLInputElement>('local-audio').value='';}
   restoredRun=report;modeControls();mediaStatus();el<HTMLButtonElement>('tab-lab').click();play.disabled=false;pause.disabled=true;
-  if (hosted && (!custom || report.signal !== 'local-energy')) {
-    status.textContent = "Settings restored. Replaying this reference requires the demo files in the local checkout.";
+  if (hosted && !custom && !report.clips?.[0]?.url?.startsWith('/demo-media/')) {
+    restoredRun = null;
+    select("interpolation").value = "original";
+    select("resolution").value = "720";
+    status.textContent = "Historical settings on public Redline clips. Different sources · results are recorded separately.";
     return;
   }
   status.textContent='Run settings restored. '+(custom||report.signal==='local-energy'?'Reselect matching local media if needed; hashes are checked before playback. ':'Included media is available. ')+ 'Press Play to rerun with the current engine; historical measurements are unchanged.';
@@ -1431,7 +1470,49 @@ async function recordRun(name: string) {
   captureState.saved = true;
 }
 /** Run settings a preset or URL can carry; local media files are never stored. */
-const PRESET_FIELDS = ["mode", "backend", "count", "duration", "resolution", "budget", "trigger", "pattern", "speed", "view", "groove", "density", "repeats", "interpolation", "seed", "volume"];
+const PRESET_FIELDS = ["mode", "backend", "count", "duration", "resolution", "budget", "trigger", "pattern", "speed", "view", "groove", "density", "repeats", "interpolation", "seed", "volume", "fx-workload", "fx-immediates", "fx-shared-bindings"];
+const picker = select("example");
+examples.forEach((e, index) => picker.add(new Option(e.name, String(index))));
+function applyExample(index: number) {
+  const example = examples[index];
+  if (!example || busy || playing || !manifest) return;
+  restoredRun = null;
+  picker.value = String(index);
+  select("preset").value = "";
+  el<HTMLButtonElement>("preset-delete").disabled = true;
+  for (const [id, value] of Object.entries(example.settings))
+    el<HTMLInputElement>(id).value = value;
+  if (!localClips.length) select("resolution").value = "720";
+  select("budget").value = "24576";
+  modeControls();
+  syncDeckOptions();
+  syncHelp();
+  el("example-detail").textContent = example.detail;
+  status.textContent = example.name + " · " + select("count").value + " decks · " +
+    (localAudio ? "Local audio uses energy triggers. " : "") + "Press Play.";
+}
+picker.onchange = () => { if (picker.value) applyExample(Number(picker.value)); };
+for (const button of document.querySelectorAll<HTMLButtonElement>("[data-example]")) {
+  button.onclick = async () => {
+    await ready;
+    if (!manifest || busy || playing) return;
+    el<HTMLButtonElement>("tab-lab").click();
+    if (!localClips.length) select("count").value = "2";
+    applyExample(Number(button.dataset.example));
+    requestAnimationFrame(() => document.querySelector(".tabs")?.scrollIntoView());
+    if (navigator.gpu) void begin();
+    else status.textContent = "Playback requires WebGPU. Recorded runs remain available in Results.";
+  };
+}
+function clearExample() {
+  picker.value = "";
+  el("example-detail").textContent = "Apply a rhythm and effect to the current decks.";
+}
+for (const id of PRESET_FIELDS) {
+  if (!["volume","count","budget"].includes(id)) el(id).addEventListener("change",clearExample);
+}
+window.addEventListener("benchmark-reload", clearExample);
+el("rack-preset").addEventListener("click", clearExample);
 const PRESET_KEY = "frame-lab-presets";
 const readPresets = (): Record<string, Record<string, string>> => {
   try { return JSON.parse(localStorage.getItem(PRESET_KEY) ?? "{}"); } catch { return {}; }
@@ -1441,7 +1522,7 @@ const writePresets = (presets: Record<string, Record<string, string>>) => {
 };
 function renderPresets(selected = "") {
   const list = select("preset");
-  list.replaceChildren(new Option("Presets…", ""));
+  list.replaceChildren(new Option("My presets", ""));
   for (const name of Object.keys(readPresets()).sort()) list.add(new Option(name, name));
   list.value = selected;
   el<HTMLButtonElement>("preset-delete").disabled = !selected;
@@ -1450,10 +1531,15 @@ select("preset").onchange = () => {
   const name = select("preset").value, preset = readPresets()[name];
   el<HTMLButtonElement>("preset-delete").disabled = !name;
   if (!preset || playing || busy) return;
+  clearExample();
+  restoredRun = null;
+  select("fx-workload").value = "none";
+  select("fx-immediates").value = select("fx-shared-bindings").value = "off";
   for (const id of PRESET_FIELDS) {
     const control = document.getElementById(id) as HTMLSelectElement | HTMLInputElement | null;
     if (!control || preset[id] === undefined) continue;
-    if (control instanceof HTMLSelectElement && ![...control.options].some((o) => o.value === preset[id])) continue;
+    if (hosted && (id === "resolution" || id === "interpolation")) continue;
+    if (control instanceof HTMLSelectElement && ![...control.options].some((o) => !o.disabled && o.value === preset[id])) continue;
     control.value = preset[id];
   }
   modeControls();
@@ -1489,7 +1575,15 @@ renderPresets();
   if (params.has("capture")) document.body.classList.add("capture");
   if (params.size) {
     void ready.then(() => {
+      if (params.has("example")) {
+        const index = examples.findIndex(e => e.name.toLowerCase().replaceAll(" ", "-") === params.get("example"));
+        if (index >= 0) {
+          el<HTMLButtonElement>("tab-lab").click();
+          applyExample(index);
+        }
+      }
       for (const id of PRESET_FIELDS) {
+        if (hosted && (id === "resolution" || id === "interpolation")) continue;
         const value = params.get(id);
         if (value === null) continue;
         const control = document.getElementById(id) as HTMLSelectElement | HTMLInputElement | null;

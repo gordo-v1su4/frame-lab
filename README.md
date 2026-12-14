@@ -63,7 +63,7 @@ The benchmark is TypeScript with browser media APIs and WebGPU. A dependency may
 
 ## Your own media
 
-Choose one to twelve MP4 videos in the media controls. The hosted build needs your own audio and video. The local checkout also includes eight demo clips and Redline. Files stay in the browser for this session. Reloading clears the selection.
+Start a Redline preview on the Results page, or select one of 15 presets in Playback lab. The hosted app reads the public Beatsmaxxer Redline project. Previews start with two decks to limit GPU memory use. Select up to ten public clips or choose up to twelve of your own. Files you select stay in the browser for this session.
 
 See the [musical playback guide](docs/musical-playback-benchmark.md), [rack measurements](docs/beatsmaxxer-rack.md) and [GPU renderer comparison](docs/gpu-renderer-variable-test.md). Run `bun test` for the isolated unit suites.
 
@@ -95,6 +95,6 @@ Results show the latest run per setup by default; tick **Show history** for olde
 
 ## Hosted version and deployment
 
-The static build includes reference results and fixture metadata. Demo audio and video stay in the local checkout. Hosted measurements live in IndexedDB and can be exported as JSON. The local Bun server saves new reports under `benchmark-results/`, ignored by Git. Build releases from a clean checkout so only the curated reference reports ship.
+The static build includes fixture metadata and the results named in `scripts/reference-reports.json`. Vercel forwards the public demo route to Beatsmaxxer. On Play, Frame Lab verifies the soundtrack against the prepared analysis and checks clip sizes and SHA-256 hashes against the public manifest. Hosted measurements live in IndexedDB and can be exported as JSON. The local Bun server saves new reports under `benchmark-results/`, ignored by Git.
 
 `vercel.json` declares the build output and benchmark routes. The UI uses TypeScript, HTML and CSS with locally bundled Inter; it is not a React or Svelte app. Playback modules can be integrated behind a Svelte component lifecycle without porting their decoder or GPU logic.

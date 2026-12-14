@@ -1,1 +1,12 @@
-{"framework":null,"buildCommand":"bun run scripts/build-site.ts","outputDirectory":"dist","installCommand":"bun install --frozen-lockfile","rewrites":[{"source":"/benchmark","destination":"/index.html"},{"source":"/benchmark-results","destination":"/reference-results.json"}],"headers":[{"source":"/(.*)","headers":[{"key":"X-Content-Type-Options","value":"nosniff"}]}]}
+{
+  "framework": null,
+  "buildCommand": "bun run scripts/build-site.ts",
+  "outputDirectory": "dist",
+  "installCommand": "bun install --frozen-lockfile",
+  "rewrites": [
+    {"source":"/benchmark","destination":"/index.html"},
+    {"source":"/benchmark-results","destination":"/reference-results.json"},
+    {"source":"/demo-media/:file","destination":"https://www.beatsmaxxing.com/demo-media/:file"}
+  ],
+  "headers":[{"source":"/(.*)","headers":[{"key":"X-Content-Type-Options","value":"nosniff"}]}]
+}

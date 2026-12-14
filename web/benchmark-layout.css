@@ -43,6 +43,16 @@ body:not(.capture).lab-view #screen {
   }
 }
 @media (max-width: 680px) {
+  body:not(.capture).lab-view .stage { order:-1; }
+  body:not(.capture) .engines { grid-template-columns:1fr 1fr; }
+  body:not(.capture) .engines article { min-width:0; padding:10px; }
+  body:not(.capture) .engines article p { display:none; }
+  body:not(.capture) .engines article h2 { font-size:13px; }
+  body:not(.capture) .engines article span { white-space:normal; }
+  body:not(.capture) .intro-note { display:none; }
+  body:not(.capture) .examples h2 { gap:6px; }
+  body:not(.capture) .example-grid strong { font-size:13px; left:9px; }
+  body:not(.capture) .example-grid span { left:9px; }
   body:not(.capture).lab-view .shell { padding: 0 16px; }
   body:not(.capture).lab-view .intro { grid-template-columns: 1fr; }
   body:not(.capture).lab-view .lab-layout,

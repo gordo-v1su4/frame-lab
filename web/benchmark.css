@@ -1110,6 +1110,26 @@ body.capture #screen { height:calc(100vh - 128px); max-height:none; width:auto; 
 /* Fallback for browsers without base-select: keep the checked option gray. */
 option:checked { background:var(--neutral-700); color:#fff; }
 .preset-bar { display:grid; grid-template-columns:1fr auto auto; gap:6px; margin:0 0 12px; }
+.examples { margin:0 0 26px; }
+.examples h2 { display:flex; align-items:baseline; gap:12px; flex-wrap:wrap; margin-bottom:12px; }
+.examples h2 span { color:#fca594; font:500 11px ui-monospace,monospace; }
+.example-grid { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:12px; }
+.example-grid button { position:relative; overflow:hidden; border-radius:8px; text-align:left; padding:0; height:clamp(118px,10vw,164px); border:1px solid #483532; background:black; }
+.example-grid img { display:block; width:100%; height:100%; object-fit:cover; }
+.example-grid button::before { content:""; position:absolute; inset:0; background:linear-gradient(transparent 25%,#090606ef); }
+.example-grid button::after { content:"▶"; position:absolute; top:10px; right:10px; padding:8px; line-height:1; background:#171010cc; color:#ffd1c5; border-radius:50%; }
+.example-grid button:hover,.example-grid button:focus-visible { border-color:#ff907c; }
+.example-grid strong,.example-grid span { position:absolute; left:14px; bottom:29px; color:white; font-size:15px; }
+.example-grid span { bottom:10px; color:#ffc0b2; font-size:11px; }
+.examples .note { margin:10px 0 0; }
+.example-picker { margin:0 0 10px; }
+.example-picker label,.example-picker #example { color:#ffb49f; }
+.example-picker #example { background-color:#281a19; border-color:#73483f; }
+.example-picker .note { line-height:1.45; margin:0 0 12px; }
+body .transport #play:not(:disabled) { background:#ffa38e; color:#21120e; border-color:#ffa38e; }
+body .tabs button[aria-pressed="true"] { border-color:#ffa38e; color:#ffb49f; }
+@media(max-width:760px) { .example-grid { grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; } }
+@media print { .examples { display:none; } }
 
 
 /* ===== Playback lab workspace: fits the window, no page scroll. ===== */

@@ -2,7 +2,11 @@
 
 ## Set up a repeatable run
 
-In **Playback lab**, choose a backend and start with a 30-second preview. On the public site, open **Change media**, select 1–12 MP4 files and add audio. Enter the BPM for your track. Local audio uses energy changes and a beat grid. For the prepared Redline analysis and MIDI, run `bun run benchmark` from the checkout and use the eight demo clips or choose your own videos.
+On the public site, select a **Play Redline** card to start a 30-second run. **Playback lab → Redline presets** has 15 setups. The three Pulse examples and the two-minute dotted preset use seed 42, MIDI speed ramps, beat rotation and Pulse color with both renderer variables off. The public project supplies ten original videos. Two load by default. Increasing the deck count increases GPU memory use.
+
+The twelve-deck desktop traces used different 96 fps clips. The earlier eight-deck reference set used prepared fixtures available via `bun run benchmark`. Applying their settings to public videos creates a new comparison. **Change media** also accepts 1–12 local MP4s and your own audio. Enter the BPM for your track. Local audio uses energy changes and a beat grid.
+
+**Save** stores settings, including the effect workload and both renderer switches, in this browser. Media stays separate. Open [Swing pulse](https://frame-lab-gamma.vercel.app/benchmark?example=swing-pulse) to inspect a preset before pressing Play.
 
 Keep the tab visible. Repeat with the same seed, clips, audio, deck count, resolution, memory budget and duration. Change one setting per comparison.
 

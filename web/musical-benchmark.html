@@ -29,7 +29,7 @@
           <p class="eyebrow">BROWSER VIDEO / MUSICAL WORKLOADS</p>
           <h1>Browser playback, measured.</h1>
           <p class="lede">
-            Four strategies. Eight demo decks or up to twelve local videos. Compare musical cuts, seeks and speed ramps on your hardware.
+            Compare musical cuts, stutters and speed ramps on your hardware. Play Redline or load up to twelve local videos.
           </p>
         </div>
         <aside class="intro-note">
@@ -78,6 +78,16 @@
         ><button id="tab-method" aria-pressed="false">Methodology</button>
       </nav>
       <section id="results-panel" class="panel">
+        <section class="examples" aria-label="Redline examples">
+          <h2>Play Redline <span>30 s previews · WebGPU</span></h2>
+          <div class="example-grid">
+            <button data-example="0"><img src="./redline-0.webp" alt=""><strong>Straight pulse</strong><span>Every beat</span></button>
+            <button data-example="1"><img src="./redline-2.webp" alt=""><strong>Swing pulse</strong><span>2:1 rhythm</span></button>
+            <button data-example="2"><img src="./redline-8.webp" alt=""><strong>Dotted pulse</strong><span>Every 1½ beats</span></button>
+            <button data-example="3"><img src="./redline-5.webp" alt=""><strong>Vocal stutter</strong><span>Four repeats</span></button>
+          </div>
+          <p class="note" id="demo-note">Choose a preview or explore all 15 presets in Playback lab.</p>
+        </section>
         <div class="section-heading">
           <div>
             <p class="eyebrow">THE EVIDENCE</p>
@@ -198,9 +208,13 @@
               <span class="eyebrow">02 / CONFIGURATION</span>
               <h2>Set up a run</h2>
             </div>
+            <div class="example-picker">
+              <label>Redline presets<select id="example"><option value="">Choose a preset…</option></select></label>
+              <p class="note" id="example-detail">Apply a rhythm and effect to the current decks.</p>
+            </div>
             <div class="preset-bar">
               <select id="preset" aria-label="Saved presets" title="Saved presets: load a saved set of run settings">
-                <option value="">Presets…</option>
+                <option value="">My presets</option>
               </select>
               <button id="preset-save" type="button" title="Save the current settings as a named preset (stored in this browser)">Save</button>
               <button id="preset-delete" type="button" title="Delete the selected preset">Delete</button>
@@ -514,9 +528,12 @@
         </p>
         <h3>Use your own machine</h3>
         <p>
-          On the public site, choose 1–12 MP4 clips and a soundtrack under
-          Change media. Files stay in this browser session. For the demo
-          media, clone the repository, install dependencies with Bun, and run the
+          The public presets use the ten clips and soundtrack from Beatsmaxxer’s
+          public Redline project. Choose fewer decks to reduce GPU memory use.
+          The twelve-deck measurements used separate 96 fps clips on the desktop.
+          Under Change media you can load your own videos and soundtrack for this
+          session. To reproduce the older eight-deck tests, clone the repository,
+          install dependencies with Bun, and run the
           benchmark command described in the README. Included Redline media and
           analyzed events work without another repository or an analysis
           service. You can import exported runs here and export the filtered
