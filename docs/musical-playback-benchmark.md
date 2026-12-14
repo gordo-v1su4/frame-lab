@@ -10,6 +10,12 @@ The twelve-deck desktop traces used different 96 fps clips. The earlier eight-de
 
 Keep the tab visible. Repeat with the same seed, clips, audio, deck count, resolution, memory budget and duration. Change one setting per comparison.
 
+## Listen to a trigger source
+
+Under **Trigger source**, select a MIDI part and press **Preview MIDI**. The preview skips the opening silence and plays the recorded note pitches and timing with a short synthesized tone. Redline contains note starts and velocities only. The preview uses the volume slider and leaves the song and video silent. Change sources while listening to compare parts. **Preview hits** plays analyzed accents as clicks. Stop the preview or press Play to start a normal run.
+
+The coral **Trigger** light marks the selected input before density or ramp selection. The mint **Cut** light marks a change of program deck. Hold one deck to see triggers without switches, or choose beat rotation to compare the accents with the regular cuts.
+
 ## What moves, and when
 
 | Control | Effect |

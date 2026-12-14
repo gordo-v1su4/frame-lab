@@ -289,7 +289,12 @@
                   </option>
                   <option value="legacy">Earlier pattern / audio tests</option>
                 </select></label
-              ><label>Pattern<select id="pattern"></select></label
+              >
+              <div class="source-audition">
+                <button id="preview-trigger" type="button" disabled aria-pressed="false" title="Hear the selected source alone. MIDI uses synthesized notes. Analyzed accents play as clicks.">▶ Preview MIDI</button>
+                <span id="trigger-pitch" aria-hidden="true"></span>
+              </div>
+              <label>Pattern<select id="pattern"></select></label
               ><label
                 >Groove · cuts and repeats<select id="groove">
                   <option value="straight">Straight (even)</option>
@@ -382,6 +387,10 @@
                 ><button id="reset">Reset</button
                 ><button id="toggle-inspector" title="Show or hide the stats panel (I)" aria-pressed="true">Stats</button
                 ><button id="fullscreen" title="Full screen program and decks (F)">⛶ Full screen</button>
+              </div>
+              <div class="signal-lights" aria-label="Playback activity">
+                <span id="trigger-light" title="Selected source events before density and effect selection">Trigger</span>
+                <span id="cut-light" title="Program output changed decks">Cut</span>
               </div>
               <label
                 >Volume<input

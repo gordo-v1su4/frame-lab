@@ -1,5 +1,18 @@
 /* All benchmark tabs share the Results page's header and content boundaries. */
 html { scrollbar-gutter: stable; }
+.source-audition { display:flex; align-items:center; gap:8px; margin:-3px 0 12px; }
+.source-audition[hidden] { display:none; }
+#preview-trigger { color:#ffc3b4; border:1px solid #73483f; background:#281a19; }
+#preview-trigger[aria-pressed=true] { color:#201310; background:#ffb49f; }
+#trigger-pitch { color:#ffd5ca; font:11px ui-monospace,monospace; }
+.transport { flex-wrap:wrap; }
+.signal-lights { display:flex; gap:13px; align-items:center; padding:4px; }
+.signal-lights span { display:inline-flex; align-items:center; gap:6px; color:#bbb; font:600 10px ui-monospace,monospace; text-transform:uppercase; letter-spacing:.06em; }
+.signal-lights span::before { content:""; width:8px; height:8px; border-radius:50%; background:#474747; transition:background .1s,box-shadow .1s; }
+#trigger-light { --pulse:#ff9c83; }
+#cut-light { --pulse:#74e4c1; }
+.signal-lights span.active { color:var(--pulse); }
+.signal-lights span.active::before { background:var(--pulse); box-shadow:0 0 9px var(--pulse); transition:none; }
 body:not(.capture).lab-view { overflow: auto; }
 body:not(.capture).lab-view .shell {
   display: block;

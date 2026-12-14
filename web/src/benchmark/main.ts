@@ -1,6 +1,7 @@
 import {hosted,saveBrowserResult} from "./result-storage";
 import { publicProject, publicClips } from "./redline";
 import { examples } from "./examples";
+import { audition, HitCursor, noteName, sourceHits, type Hit } from "./trigger-preview";
 import { inspectLocalVideos, fingerprint, localAudioGrid } from "./local-media";
 import { RackCoverage, rotationTimes, suiteCounts, MAX_LOCAL_DECKS } from "./rack";
 import { outputTime } from "./output-time";
@@ -224,6 +225,7 @@ const audioOutputTime = () => {
 const clock = () =>
   playing ? offset + Math.max(0, audioOutputTime() - anchor) : offset;
 function controls(disabled: boolean) {
+  if (disabled) stopPreview();
   for (const id of [
     "example", "preset",
     "backend",
@@ -250,6 +252,7 @@ function controls(disabled: boolean) {
   ])
     el<HTMLInputElement>(id).disabled = disabled;
   select("trigger").disabled = disabled || !!localAudio;
+  updatePreviewButton();
   if (hosted) select("resolution").disabled = select("interpolation").disabled = true;
 }
 async function init() {
@@ -318,9 +321,149 @@ async function init() {
     el("demo-note").textContent = "15 presets in Playback lab · Previews use two of ten public Redline clips. The recorded twelve-deck trials used separate desktop footage.";
   }
   mediaStatus();
+  updatePreviewButton();
   status.textContent = hosted ? "Ready. Play loads Redline from Beatsmaxxer. Choose a preset or customize the run." :
     "Ready. Play starts audible music and independent musical patterns.";
 }
+function selectedGrid(midiDriven: boolean, audioDriven: boolean): Grid {
+  let selected: Grid = midiDriven
+    ? midiEvents
+    : audioDriven
+      ? audioEvents
+      : originalGrid;
+  if (usesRedline()) {
+    const signal = select("trigger").value;
+    if (signal === "legacy" && !midiDriven)
+      // Earlier seeded and onset patterns on Redline's beat grid and analyzed mix onsets.
+      selected = {
+        ...midiEvents,
+        stems: undefined,
+        triggerChannels: undefined,
+        onsets: redlineAnalysis.features.mix.onsets,
+      };
+    else if (signal.startsWith("midi") || signal === "legacy")
+      selected = {
+        ...midiEvents,
+        triggerChannels: midiEvents.stems!
+          .filter((stem) => !signal.startsWith("midi-") || signal === "midi-" + stem.name)
+          .map((stem) => ({
+          name: stem.name,
+          events: stem.notes.map((n) => {
+            const envelope = redlineAnalysis.features[stem.name]?.envelope;
+            // Velocity scaled by the stem's loudness at the note-on, so quiet passages rank lowest.
+            const energy = envelope ? 0.25 + 0.75 * Math.min(1, envelopeAt(envelope, n.time)) : 1;
+            return { time: n.time, strength: (n.velocity / 127) * energy, note: n.note };
+          }),
+        })),
+      };
+    else if (signal.startsWith("fft-")) {
+      const bands = redlineAnalysis.features.mix.bands!;
+      const names = signal === "fft-bands" ? ["low", "mid", "high"] : [signal.slice(4)];
+      selected = {
+        ...redlineAnalysis,
+        triggerChannels: names.map((name) => ({
+          name: "fft-" + name,
+          events: bands[name].filter((e) => e.strength >= 0.45),
+        })),
+      };
+    } else {
+      const names =
+        signal === "stem-onsets"
+          ? ["vocals", "synth", "bass"]
+          : [signal.startsWith("vocals") ? "vocals" : signal.startsWith("drums") ? "drums" : "mix"];
+      const feature = signal.endsWith("activity")
+        ? "activity"
+        : signal.endsWith("loudness")
+          ? "loudness"
+          : "onsets";
+      selected = {
+        ...redlineAnalysis,
+        triggerChannels: names.map((name) => ({
+          name,
+          events: redlineAnalysis.features[name][feature].filter(
+            (e) =>
+              feature === "activity" ||
+              e.strength >= (feature === "loudness" ? 0.5 : 0.45),
+          ),
+        })),
+      };
+    }
+  }
+  if (localAudio)
+    selected = localAudioGrid(
+      localAudio,
+      Number(el<HTMLInputElement>("local-bpm").value),
+    );
+  return selected;
+}
+
+const previewButton = el<HTMLButtonElement>("preview-trigger");
+let preview: ReturnType<typeof audition> | undefined;
+let previewRequest = 0;
+let sourceCursor = new HitCursor([]);
+let previousDeck = -1;
+function lamp(id: string) {
+  const node = el(id);
+  let timeout = 0;
+  const clear = () => { window.clearTimeout(timeout); node.classList.remove("active"); };
+  return {
+    clear,
+    flash() {
+      window.clearTimeout(timeout);
+      node.classList.add("active");
+      timeout = window.setTimeout(clear, 74);
+    },
+  };
+}
+const triggerLamp = lamp("trigger-light"), cutLamp = lamp("cut-light");
+function showHit(hit: Hit) {
+  triggerLamp.flash();
+  if (preview) el("trigger-pitch").textContent = hit.note === undefined ? "Hit" : noteName(hit.note);
+}
+function updatePreviewButton() {
+  const signal = select("trigger").value;
+  const legacy = signal === "legacy" && select("pattern").value !== "midi-stems";
+  previewButton.disabled = !redlineAnalysis || select("pattern").disabled || !!localAudio || legacy;
+  previewButton.textContent = preview ? "■ Stop preview" :
+    signal.startsWith("midi") || signal === "legacy" ? "▶ Preview MIDI" : "▶ Preview hits";
+  previewButton.setAttribute("aria-pressed", String(!!preview));
+  previewButton.parentElement!.hidden = !!localAudio || legacy;
+}
+function stopPreview() {
+  previewRequest++;
+  preview?.stop();
+  preview = undefined;
+  triggerLamp.clear();
+  el("trigger-pitch").textContent = "";
+  updatePreviewButton();
+}
+async function startPreview() {
+  stopPreview();
+  if (previewButton.disabled || playing || busy) return;
+  const request = previewRequest;
+  try {
+    const hits = sourceHits(selectedGrid(select("pattern").value === "midi-stems", false));
+    if (!hits.length) { el("trigger-pitch").textContent = "No hits"; return; }
+    context ??= new AudioContext();
+    await context.resume();
+    if (request !== previewRequest) return;
+    preview = audition(context, hits, Number(el<HTMLInputElement>("volume").value), showHit, stopPreview);
+    updatePreviewButton();
+  } catch (error) {
+    stopPreview();
+    status.textContent = "Cannot preview this source. " + String(error);
+  }
+}
+previewButton.onclick = () => preview ? stopPreview() : void startPreview();
+select("trigger").addEventListener("change", () => {
+  if (preview) void startPreview();
+  else updatePreviewButton();
+});
+select("pattern").addEventListener("change", stopPreview);
+window.addEventListener("benchmark-leave-lab", stopPreview);
+window.addEventListener("pagehide", stopPreview);
+document.addEventListener("visibilitychange", () => { if (document.hidden) stopPreview(); });
+
 function extendedGrid(seconds: number): Grid {
   const beats: number[] = [];
   const onsets: { time: number; strength: number }[] = [];
@@ -408,6 +551,8 @@ function startAudio() {
   document.body.classList.add("lab-playing");
 }
 function stopAudio() {
+  triggerLamp.clear();
+  cutLamp.clear();
   if (audio) {
     audio.stop();
     audio.disconnect();
@@ -415,6 +560,8 @@ function stopAudio() {
   }
 }
 async function cleanup() {
+  stopPreview();
+  previousDeck = -1;
   pendingMedia?.abort();
   pendingMedia = undefined;
   playing = false;
@@ -537,74 +684,7 @@ async function begin() {
     const audioDriven = select("pattern").value.startsWith("audio-"),
       dense = select("pattern").value === "audio-dense";
     const midiDriven = select("pattern").value === "midi-stems";
-    baseGrid = midiDriven
-      ? midiEvents
-      : audioDriven
-        ? audioEvents
-        : originalGrid;
-    if (usesRedline()) {
-      const signal = select("trigger").value;
-      if (signal === "legacy" && !midiDriven)
-        // Earlier seeded and onset patterns on Redline's beat grid and analyzed mix onsets.
-        baseGrid = {
-          ...midiEvents,
-          stems: undefined,
-          triggerChannels: undefined,
-          onsets: redlineAnalysis.features.mix.onsets,
-        };
-      else if (signal.startsWith("midi") || signal === "legacy")
-        baseGrid = {
-          ...midiEvents,
-          triggerChannels: midiEvents.stems!
-            .filter((stem) => !signal.startsWith("midi-") || signal === "midi-" + stem.name)
-            .map((stem) => ({
-            name: stem.name,
-            events: stem.notes.map((n) => {
-              const envelope = redlineAnalysis.features[stem.name]?.envelope;
-              // Velocity scaled by the stem's loudness at the note-on, so quiet passages rank lowest.
-              const energy = envelope ? 0.25 + 0.75 * Math.min(1, envelopeAt(envelope, n.time)) : 1;
-              return { time: n.time, strength: (n.velocity / 127) * energy, note: n.note };
-            }),
-          })),
-        };
-      else if (signal.startsWith("fft-")) {
-        const bands = redlineAnalysis.features.mix.bands!;
-        const names = signal === "fft-bands" ? ["low", "mid", "high"] : [signal.slice(4)];
-        baseGrid = {
-          ...redlineAnalysis,
-          triggerChannels: names.map((name) => ({
-            name: "fft-" + name,
-            events: bands[name].filter((e) => e.strength >= 0.45),
-          })),
-        };
-      } else {
-        const names =
-          signal === "stem-onsets"
-            ? ["vocals", "synth", "bass"]
-            : [signal.startsWith("vocals") ? "vocals" : signal.startsWith("drums") ? "drums" : "mix"];
-        const feature = signal.endsWith("activity")
-          ? "activity"
-          : signal.endsWith("loudness")
-            ? "loudness"
-            : "onsets";
-        baseGrid = {
-          ...redlineAnalysis,
-          triggerChannels: names.map((name) => ({
-            name,
-            events: redlineAnalysis.features[name][feature].filter(
-              (e) =>
-                feature === "activity" ||
-                e.strength >= (feature === "loudness" ? 0.5 : 0.45),
-            ),
-          })),
-        };
-      }
-    }
-    if (localAudio)
-      baseGrid = localAudioGrid(
-        localAudio,
-        Number(el<HTMLInputElement>("local-bpm").value),
-      );
+    baseGrid = selectedGrid(midiDriven, audioDriven);
     grid = extendedGrid(end);
     const seed = Number(el<HTMLInputElement>("seed").value) >>> 0;
     grid.variedGroove = select("groove").value === "varied";
@@ -674,6 +754,8 @@ async function begin() {
       ? `1 BT · ${(grid.groove??"straight").toUpperCase()} · 100% CUTS`
       : rotation==="rack" ? "RACK · 1 SECOND" : "";
     coverage = new RackCoverage(clips.length);
+    sourceCursor = new HitCursor(grid.triggerChannels ? sourceHits(grid) :
+      programTimes.map(time => ({time, strength:1, source:"pattern"})));
     scores = clips.map(
       (c, i) => new FrameScore(schedules[i], c.duration, c.fps),
     );
@@ -901,6 +983,8 @@ async function begin() {
 function tick(now: number) {
   if (!playing) return;
   const time = clock();
+  const hit = sourceCursor.advance(time);
+  if (hit) showHit(hit);
   if (lastRaf) {
     const delta = (now - lastRaf) / 1000;
     frameTimes.push(delta);
@@ -1025,6 +1109,8 @@ function tick(now: number) {
         sourceError: error,
       });
     lastProgramBeat = beatIndex;
+    if (previousDeck !== -1 && previousDeck !== pgm) cutLamp.flash();
+    previousDeck = pgm;
   }
   if (updateHud) {
     lastHudTime = now;
@@ -1179,6 +1265,7 @@ el("reset").onclick = async () => {
   status.textContent = "Reset. Ready.";
 };
 el<HTMLInputElement>("volume").oninput = () => {
+  preview?.volume(Number(el<HTMLInputElement>("volume").value));
   if (gain) gain.gain.value = Number(el<HTMLInputElement>("volume").value);
 };
 el("download").onclick = () => {
@@ -1271,6 +1358,7 @@ rackPreset.onclick = () => {
   status.textContent = `${localClips.length} decks · 24 fps · PGM rotates every second · estimated ${gib} GiB. Press Play to start.`;
 };
 function mediaStatus() {
+  updatePreviewButton();
   syncDeckOptions();
   rackPreset.hidden = !localClips.length;
   const { cap } = rackPlan();
@@ -1407,6 +1495,7 @@ window.addEventListener('benchmark-reload', async event => {
   if(!custom){localClips.forEach(c=>URL.revokeObjectURL(c.url));localClips=[];el<HTMLInputElement>('local-videos').value='';}
   if(report.signal!=='local-energy'){localAudio=null;localAudioHash='';bufferUrl='';el<HTMLInputElement>('local-audio').value='';}
   restoredRun=report;modeControls();mediaStatus();el<HTMLButtonElement>('tab-lab').click();play.disabled=false;pause.disabled=true;
+  updatePreviewButton();
   if (hosted && !custom && !report.clips?.[0]?.url?.startsWith('/demo-media/')) {
     restoredRun = null;
     select("interpolation").value = "original";
@@ -1482,6 +1571,7 @@ function applyExample(index: number) {
   el<HTMLButtonElement>("preset-delete").disabled = true;
   for (const [id, value] of Object.entries(example.settings))
     el<HTMLInputElement>(id).value = value;
+  stopPreview();
   if (!localClips.length) select("resolution").value = "720";
   select("budget").value = "24576";
   modeControls();
@@ -1543,6 +1633,7 @@ select("preset").onchange = () => {
     control.value = preset[id];
   }
   modeControls();
+  stopPreview();
   if (gain) gain.gain.value = Number(el<HTMLInputElement>("volume").value);
   syncDeckOptions();
   status.textContent = `Preset "${name}" loaded. Press Play.`;
@@ -1596,6 +1687,7 @@ renderPresets();
       }
       modeControls();
       if (params.has("capture") || params.has("lab")) el<HTMLButtonElement>("tab-lab").click();
+      updatePreviewButton();
       if (params.has("capture")) {
         const label = (id: string) => select(id).selectedOptions[0]?.textContent?.trim() ?? "";
         const title = document.createElement("div");
