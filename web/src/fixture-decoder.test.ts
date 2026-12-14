@@ -45,7 +45,9 @@ class FakeSample {
   }
 }
 
+const mediabunny = await import("mediabunny");
 mock.module("mediabunny", () => ({
+  ...mediabunny,
   MP4: {},
   UrlSource: class {},
   Input: class {

@@ -1,3 +1,5 @@
+import { FxExperiment, type FxExperimentOptions } from './fx-experiment';
+import { rackTile } from "./rack";
 const shader = `
 struct Out { @builtin(position) pos:vec4f, @location(0) uv:vec2f };
 @vertex fn vs(@builtin(vertex_index) i:u32)->Out {
@@ -16,12 +18,15 @@ export class DeckPresenter {
   textures: GPUTexture[] = [];
   binds: GPUBindGroup[] = [];
   private bankBindings = new WeakMap<GPUTexture, GPUBindGroup>();
+  private fx: FxExperiment | null = null;
+  private encodeTimes: number[] = [];
   constructor(public canvas: HTMLCanvasElement) {}
   async init(
     count: number,
     width: number,
     height: number,
     sizes?: { width: number; height: number }[],
+    fx?: FxExperimentOptions,
   ) {
     const adapter = await navigator.gpu?.requestAdapter();
     if (!adapter) throw new Error("WebGPU unavailable");
@@ -35,12 +40,18 @@ export class DeckPresenter {
       format,
       alphaMode: "opaque",
     });
+    if (fx?.enabled) {
+      this.fx = new FxExperiment(this.device, fx);
+      await this.fx.init(count, format);
+      this.pipeline = this.fx.pipeline;
+    } else {
     const module = this.device.createShaderModule({ code: shader });
     this.pipeline = this.device.createRenderPipeline({
       layout: "auto",
       vertex: { module, entryPoint: "vs" },
       fragment: { module, entryPoint: "fs", targets: [{ format }] },
     });
+    }
     this.sampler = this.device.createSampler({
       magFilter: "linear",
       minFilter: "linear",
@@ -55,7 +66,7 @@ export class DeckPresenter {
           GPUTextureUsage.RENDER_ATTACHMENT,
       });
       this.textures.push(texture);
-      this.binds.push(
+      this.binds.push(this.fx ? this.fx.bind(texture, i, this.sampler) :
         this.device.createBindGroup({
           layout: this.pipeline.getBindGroupLayout(0),
           entries: [
@@ -71,6 +82,7 @@ export class DeckPresenter {
     source: VideoFrame | HTMLCanvasElement | HTMLVideoElement | GPUTexture,
   ) {
     if ("createView" in source) {
+      if (this.fx) { this.binds[deck] = this.fx.bind(source, deck, this.sampler); return; }
       let bind = this.bankBindings.get(source);
       if (!bind) {
         bind = this.device.createBindGroup({
@@ -91,7 +103,9 @@ export class DeckPresenter {
       t.height,
     ]);
   }
-  draw(pgm: number) {
+  draw(pgm: number, beat = 0) {
+    const started = performance.now();
+    this.fx?.prepare(beat);
     const encoder = this.device.createCommandEncoder();
     const pass = encoder.beginRenderPass({
       colorAttachments: [
@@ -107,17 +121,27 @@ export class DeckPresenter {
     const tile = (deck: number, x: number, y: number, w: number, h: number) => {
       pass.setViewport(x, y, w, h, 0, 1);
       pass.setBindGroup(0, this.binds[deck]);
+      this.fx?.draw(pass, deck);
       pass.draw(3);
     };
     tile(pgm, 320, 0, 1280, 720);
     for (let i = 0; i < this.binds.length; i++)
-      tile(i, (i % 4) * 480, 720 + Math.floor(i / 4) * 270, 480, 270);
+      tile(i, ...rackTile(i, this.binds.length));
     pass.end();
     this.device.queue.submit([encoder.finish()]);
+    this.encodeTimes.push(performance.now() - started);
   }
   dispose() {
+    this.fx?.dispose();
     this.textures.forEach((t) => t.destroy());
     this.context?.unconfigure();
     this.device?.destroy();
+  }
+  fxStats() {
+    const times = [...this.encodeTimes].sort((a, b) => a - b);
+    return { ...(this.fx?.stats() ?? { workload: 'none' }),
+      renderEncodeP95Ms: times[Math.floor(times.length * .95)] ?? null,
+      renderEncodeMedianMs: times[Math.floor(times.length * .5)] ?? null,
+      renderSamples: times.length };
   }
 }

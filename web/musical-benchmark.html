@@ -29,7 +29,7 @@
           <p class="eyebrow">BROWSER VIDEO / MUSICAL WORKLOADS</p>
           <h1>Browser playback, measured.</h1>
           <p class="lede">
-            Four strategies. Up to eight decks. Compare musical cuts, seeks and speed ramps on your hardware.
+            Four strategies. Eight demo decks or up to twelve local videos. Compare musical cuts, seeks and speed ramps on your hardware.
           </p>
         </div>
         <aside class="intro-note">
@@ -126,6 +126,14 @@
         </div>
         <p id="results-status" role="status">Loading saved runs…</p>
         <div id="comparison" hidden></div>
+        <section aria-labelledby="fx-matrix-title">
+          <h3 id="fx-matrix-title">GPU texture bank · renderer variables</h3>
+          <p id="fx-matrix-note" class="note">Four controlled combinations. Empty results are not measured.</p>
+          <div class="table-wrap"><table id="fx-matrix">
+            <thead><tr><th>Configuration</th><th>Immediates</th><th>Shared bindings</th><th>Status</th><th>On-time cuts</th><th>Cut p95</th><th>Missed</th><th>Loop stalls &gt;100ms</th><th>Freeze seconds</th><th>Render CPU p95</th><th>Evidence</th></tr></thead>
+            <tbody></tbody>
+          </table></div>
+        </section>
         <div class="table-wrap">
           <table id="results-table">
             <thead></thead>
@@ -146,13 +154,19 @@
           </div>
           <span id="capabilities" class="muted">Checking browser support…</span>
         </div>
+        <details class="media-drawer">
+          <summary>
+            <span class="media-drawer-label">Media</span>
+            <span id="media-summary">Demo media · Redline</span>
+            <span class="media-drawer-action">Change media</span>
+          </summary>
         <div class="media-strip">
           <div class="media-title">
             <span class="eyebrow">01 / SOURCE FILES</span
             ><strong>Your media</strong>
           </div>
           <label
-            >Videos · 1–8 MP4 files<input
+            >Videos · 1–12 MP4 files<input
               id="local-videos"
               type="file"
               accept="video/mp4,.mp4,.m4v"
@@ -163,6 +177,7 @@
               type="file"
               accept="audio/*" /></label
           ><button id="use-fixtures">Restore demo media</button>
+          <button id="rack-preset" hidden>Set up full rack</button>
           <p id="local-media-status" class="note">
             Demo media selected. Local files stay in browser memory.
           </p>
@@ -176,6 +191,7 @@
               max="300"
           /></label>
         </div>
+        </details>
         <div class="lab-layout">
           <aside class="settings panel">
             <div class="settings-title">
@@ -207,9 +223,17 @@
                 <label
                   >Active decks<select id="count">
                     <option>1</option>
+                    <option>2</option>
+                    <option>3</option>
                     <option>4</option>
+                    <option>5</option>
                     <option>6</option>
+                    <option>7</option>
                     <option selected>8</option>
+                    <option disabled>9</option>
+                    <option disabled>10</option>
+                    <option disabled>11</option>
+                    <option disabled>12</option>
                   </select></label
                 ><label
                   >Duration<select id="duration">
@@ -253,7 +277,7 @@
                 </select></label
               ><label>Pattern<select id="pattern"></select></label
               ><label
-                >Groove · repeat timing<select id="groove">
+                >Groove · cuts and repeats<select id="groove">
                   <option value="straight">Straight (even)</option>
                   <option value="swing">Swing (2:1 triplet)</option>
                   <option value="dotted">Dotted (1.5× steps)</option>
@@ -278,6 +302,8 @@
               ><label
                 >Program view<select id="view">
                   <option value="switch">Switch decks on triggers</option>
+                  <option value="rack">Rotate every second · all decks</option>
+                  <option value="beat">Rotate every beat · follow groove</option>
                   <option value="fixed">Hold deck 1</option>
                   <option value="deck-2">Hold deck 2</option>
                   <option value="deck-3">Hold deck 3</option>
@@ -286,9 +312,25 @@
                   <option value="deck-6">Hold deck 6</option>
                   <option value="deck-7">Hold deck 7</option>
                   <option value="deck-8">Hold deck 8</option>
+                  <option value="deck-9">Hold deck 9</option>
+                  <option value="deck-10">Hold deck 10</option>
+                  <option value="deck-11">Hold deck 11</option>
+                  <option value="deck-12">Hold deck 12</option>
                 </select></label
               >
               <p id="mode-note" class="note"></p>
+            </fieldset>
+            <fieldset>
+              <legend>GPU renderer variable test</legend>
+              <label>Effect workload<select id="fx-workload">
+                <option value="none">Original texture blit</option>
+                <option value="pulse-v1">Pulse color · controlled test v1</option>
+              </select></label>
+              <div class="field-pair">
+                <label>Immediates<select id="fx-immediates"><option value="off">Off</option><option value="on">On</option></select></label>
+                <label>Shared bindings<select id="fx-shared-bindings"><option value="off">Off</option><option value="on">On</option></select></label>
+              </div>
+              <p class="note">Use the same GPU texture bank, media and schedule for all four combinations. The original blit has no dynamic parameters. Unsupported features stop the test; no silent fallback.</p>
             </fieldset>
             <details>
               <summary>Advanced settings</summary>
@@ -300,7 +342,7 @@
               ><label
                 >Frame memory cap<select id="budget">
                   <option value="256">256 MiB</option>
-                  <option value="24576">24 GiB · interpolated bank</option>
+                  <option value="24576">24 GiB · large bank</option>
                   <option value="12288" selected>12 GiB · resident test</option>
                 </select></label
               ><label id="interpolation-control" hidden
@@ -323,7 +365,9 @@
               <div class="transport-buttons">
                 <button id="play" class="primary">▶ Play</button
                 ><button id="pause" disabled>Ⅱ Pause</button
-                ><button id="reset">Reset</button>
+                ><button id="reset">Reset</button
+                ><button id="toggle-inspector" title="Show or hide the stats panel (I)" aria-pressed="true">Stats</button
+                ><button id="fullscreen" title="Full screen program and decks (F)">⛶ Full screen</button>
               </div>
               <label
                 >Volume<input
@@ -346,16 +390,27 @@
                 <span id="motion-marker"></span>
               </div>
             </div>
+            <div class="screen-wrap">
+            <span id="run-label"></span>
+            <div id="screen-hint">
+              <strong>Press Play</strong>
+              <span id="screen-hint-detail">Redline · cuts follow the music</span>
+              <small>Space play / pause · F full screen · I stats</small>
+            </div>
             <canvas
               id="screen"
               width="1920"
               height="1260"
-              aria-label="Program output and eight video decks"
+              aria-label="Program output and active video decks"
             ></canvas>
-            <div id="decks"></div>
+            </div>
             <div id="live">
               Press Play to preload clips and start the audio clock.
             </div>
+          </div>
+          <aside class="inspector" aria-label="Run stats">
+            <p class="inspector-title">Decks</p>
+            <div id="decks"></div>
             <div class="run-actions">
               <div>
                 <strong>Compare playback strategies</strong>
@@ -370,7 +425,7 @@
               </div>
             </div>
             <p class="note">
-              The full suite takes about 72 minutes plus preload. Keep this
+              The suite takes 72 minutes for eight decks or 90 for twelve, plus preload. Keep this
               browser tab visible. Switching away from the lab stops and
               invalidates an active run.
             </p>
@@ -379,7 +434,7 @@
               <pre id="reports"></pre>
               <div id="libmedia-probe"></div>
             </details>
-          </div>
+          </aside>
         </div>
       </section>
       <section id="method-panel" class="panel prose" hidden>
@@ -399,6 +454,39 @@
           resident bank decodes once and stores GPU textures. libmedia is
           withheld from scoring until seeking, decoder identity and frame
           timestamps can be verified together.
+        </p>
+        <h3>What triggers a cut?</h3>
+        <p>
+          A trigger starts an event. The pattern controls what happens inside
+          each deck. Program view chooses which deck reaches the main output.
+          Try cuts-only to hear the rhythm of the switches while the clips play
+          continuously. Then add stutters, change repeat counts with energy,
+          or reduce density to leave more space between events.
+        </p>
+        <p>
+          The local Redline demo includes MIDI notes from vocals, synth and bass,
+          plus mix and stem onsets, vocal phrases, drum hits, frequency bands
+          and loudness peaks. Your own audio uses energy changes and the BPM
+          you enter. Time remapping changes video speed while audio plays normally.
+        </p>
+        <h3>Compare grooves on up to twelve decks</h3>
+        <p>
+          Rotate every second to check coverage. Rotate every beat to compare
+          straight steps, 2:1 swing and dotted steps of one and a half beats.
+          Varied cycles through all three in six-beat blocks. A 30-second
+          remap run has 720 regular ticks. Extra draws between ticks can land
+          a cut, so check skipped ticks separately.
+        </p>
+        <p>
+          In a recorded two-minute dotted run, twelve decks covered all 2,880
+          ticks and 166 changes. The slowest change reached the queue in
+          18.74 ms. <a href="https://github.com/gordo-v1su4/frame-lab/blob/main/docs/beatsmaxxer-rack.md">Desktop runs and setup ↗</a>
+        </p>
+        <h3>GPU renderer variable test</h3>
+        <p>
+          Keep the same pulse effect and compare immediates and shared bindings
+          separately, then together. Start with both off. Empty cells indicate
+          missing measurements. <a href="https://github.com/gordo-v1su4/frame-lab/blob/main/docs/gpu-renderer-variable-test.md">Comparison rules ↗</a>
         </p>
         <h3>Compare like with like</h3>
         <p>
@@ -426,7 +514,9 @@
         </p>
         <h3>Use your own machine</h3>
         <p>
-          Clone the repository, install dependencies with Bun, and run the
+          On the public site, choose 1–12 MP4 clips and a soundtrack under
+          Change media. Files stay in this browser session. For the demo
+          media, clone the repository, install dependencies with Bun, and run the
           benchmark command described in the README. Included Redline media and
           analyzed events work without another repository or an analysis
           service. You can import exported runs here and export the filtered
@@ -437,7 +527,7 @@
             href="https://github.com/gordo-v1su4/frame-lab/blob/main/docs/musical-playback-benchmark.md"
             >Detailed methodology & provenance ↗</a
           >
-          · <a href="/seek-benchmark">Earlier serial-seek diagnostic ↗</a>
+          · <a href="https://github.com/gordo-v1su4/frame-lab/tree/main/docs">Documentation index ↗</a>
         </p>
       </section>
       <footer>

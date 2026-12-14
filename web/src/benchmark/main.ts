@@ -1,5 +1,7 @@
 import {hosted,saveBrowserResult} from "./result-storage";
-import { inspectLocalVideos, fingerprint, localAudioGrid, MAX_LOCAL_DECKS } from "./local-media";
+import { inspectLocalVideos, fingerprint, localAudioGrid } from "./local-media";
+import { RackCoverage, rotationTimes, suiteCounts, MAX_LOCAL_DECKS } from "./rack";
+import { outputTime } from "./output-time";
 import {
   buildSchedule,
   beatAt,
@@ -119,7 +121,9 @@ let redlineAnalysis: Grid & {
   redlineHash = "";
 let interpolated: { clips: { id: number; variant: Clip }[] } | null = null;
 let lastPresentationSlot = -1,
-  lastHudTime = -Infinity;
+  lastHudTime = -Infinity,
+  lastSampleTime = 0;
+let missedFrameLog:{prior:number;current:number;previousTime:number;time:number;displayMs:number;callbackAgeMs:number}[]=[];
 const isRemap = () => select("mode").value === "remap";
 // Every included-media run uses Redline, so switching trigger source never swaps the song.
 const usesRedline = () => !localAudio;
@@ -129,15 +133,15 @@ function modeControls() {
   el("speed-control").hidden = !remap;
   el("interpolation-control").hidden = !remap;
   select("pattern").parentElement!.hidden = remap;
-  select("groove").parentElement!.hidden = remap;
+  select("groove").parentElement!.hidden = remap && select("view").value!=="beat";
   el("repeats-control").hidden = remap;
   el("density-control").hidden = remap;
   el("mode-note").textContent = remap
     ? "Independent speed ramps. Audio continues at normal speed."
     : "Choose what triggers each cut and how the video repeats.";
 }
+select("view").addEventListener("change",modeControls);
 select("mode").onchange = () => {
-  modeControls();
   if (isRemap()) {
     select("backend").value = "gpu-bank";
     select("budget").value = "24576";
@@ -148,8 +152,10 @@ select("mode").onchange = () => {
     select("budget").value = "12288";
     select("view").value = "switch";
   }
+  modeControls();
 };
 modeControls();
+let coverage: RackCoverage;
 let programTimes: number[] = [],
   programDecks: number[] | null = null;
 let context: AudioContext,
@@ -188,6 +194,7 @@ let badDriftSince: (number | null)[] = [],
 let programCuts: {
     beat: number;
     scheduled: number;
+    selectedAt: number;
     submitted: number;
     deck: number;
     ready: boolean;
@@ -198,17 +205,21 @@ let settings: Record<string, unknown> = {},
   records: Record<string, unknown>[] = [];
 let finishRun: (() => void) | null = null,
   suiteCancelled = false;
+let outputHead=0;
+// A synchronous resident adapter presents the exact requested sample.
+// Asynchronous decoders still have to catch up to the audio clock on arrival.
+let sampleTime:number|null=null;
 const audioOutputTime = () => {
-  const stamp = context.getOutputTimestamp?.();
-  return stamp?.contextTime !== undefined && stamp.contextTime > 0
-    ? stamp.contextTime
-    : Math.max(0, context.currentTime - (context.outputLatency || 0));
+  const t=outputTime(context.getOutputTimestamp?.(),performance.now(),context.currentTime,context.outputLatency);
+  outputHead=Math.max(t,outputHead);
+  return outputHead;
 };
 const clock = () =>
   playing ? offset + Math.max(0, audioOutputTime() - anchor) : offset;
 function controls(disabled: boolean) {
   for (const id of [
     "backend",
+    "fx-workload", "fx-immediates", "fx-shared-bindings",
     "count",
     "resolution",
     "pattern",
@@ -227,6 +238,7 @@ function controls(disabled: boolean) {
     "local-audio",
     "local-bpm",
     "use-fixtures",
+    "rack-preset",
   ])
     el<HTMLInputElement>(id).disabled = disabled;
   select("trigger").disabled = disabled || !!localAudio;
@@ -290,7 +302,7 @@ async function init() {
   el("trigger-media").textContent =
     `Trigger data · MIDI notes: ${notes} · Analyzed onsets (librosa, isolated stems + mix): ${analyzed} · plus vocal phrase starts and loudness peaks.`;
   mediaStatus();
-  status.textContent =
+  status.textContent = hosted ? "Choose videos and a soundtrack under Change media." :
     "Ready. Play starts audible music and independent musical patterns.";
 }
 function extendedGrid(seconds: number): Grid {
@@ -370,12 +382,14 @@ function startAudio() {
   audio.buffer = buffer;
   audio.loop = true;
   audio.connect(gain);
+  outputHead=0;
   anchor = context.currentTime + 0.05;
   audio.start(anchor, offset % buffer.duration);
   captureState.audioStartedAt = Date.now() + 50;
   captureState.audioOffset = offset % buffer.duration;
   captureState.audioUrl = bufferUrl;
   playing = true;
+  document.body.classList.add("lab-playing");
 }
 function stopAudio() {
   if (audio) {
@@ -418,9 +432,20 @@ async function begin() {
   const id = ++runId;
   try {
     await cleanup();
+    if (hosted && (!localClips.length || !localAudio)) {
+      el("use-fixtures").closest("details")!.open = true;
+      throw new Error("Choose MP4 videos and a soundtrack under Change media to play here. Demo media is available in the local checkout.");
+    }
     await audioReady();
     if (id !== runId) return;
     const backend = select("backend").value as Backend;
+    const fxEnabled = select('fx-workload').value === 'pulse-v1';
+    const fxImmediates = select('fx-immediates').value === 'on';
+    const fxSharedBindings = select('fx-shared-bindings').value === 'on';
+    if ((fxEnabled || fxImmediates || fxSharedBindings) && backend !== 'gpu-bank')
+      throw new Error('The GPU renderer variable test requires the GPU texture bank');
+    if (!fxEnabled && (fxImmediates || fxSharedBindings))
+      throw new Error('Select the controlled effect workload before enabling its renderer variables');
     if (backend === "libmedia" && localClips.length)
       throw new Error(
         "libmedia local-file ingestion is not yet verified; choose a scored adapter or use included media for its capability probe.",
@@ -438,12 +463,16 @@ async function begin() {
       throw new Error("Time remapping currently uses the resident GPU bank");
     lastPresentationSlot = -1;
     lastHudTime = -Infinity;
+    lastSampleTime = 0;
+    missedFrameLog=[];
     end = Number(select("duration").value);
     offset = 0;
     invalid = [];
     frameTimes = [];
     lastRaf = 0;
-    if (localClips.length && Number(select("count").value) > localClips.length)
+    const requested = Number(select("count").value);
+    if (!Number.isInteger(requested) || requested < 1 || requested > MAX_LOCAL_DECKS ||
+        requested > (localClips.length || manifest.clips.length))
       throw new Error(
         "Choose no more decks than the number of selected videos",
       );
@@ -602,6 +631,17 @@ async function begin() {
     if (timeline.length) programTimes = timeline.map((t) => t.at);
     else if (!audioDriven && !grid.triggerChannels)
       programTimes = grid.beats.filter((_, i) => i % 4 === 0);
+    const rotation=select("view").value;
+    if (rotation === "rack" || rotation==="beat") {
+      programTimes = rotation==="rack"
+        ? Array.from({ length: Math.ceil(end) }, (_, i) => i)
+        : rotationTimes(grid,end);
+      programDecks = null;
+    }
+    el("run-label").textContent = rotation==="beat"
+      ? `1 BT · ${(grid.groove??"straight").toUpperCase()} · 100% CUTS`
+      : rotation==="rack" ? "RACK · 1 SECOND" : "";
+    coverage = new RackCoverage(clips.length);
     scores = clips.map(
       (c, i) => new FrameScore(schedules[i], c.duration, c.fps),
     );
@@ -633,6 +673,7 @@ async function begin() {
       clips[0].width,
       clips[0].height,
       clips,
+      { enabled: fxEnabled, immediates: fxImmediates, sharedBindings: fxSharedBindings },
     );
     if (id !== runId) {
       currentPresenter.dispose();
@@ -643,11 +684,11 @@ async function begin() {
     const residentSizes = clips.map(estimatedResidentBytes),
       residentTotal = residentSizes.reduce((a, b) => a + b, 0);
     if (backend === "gpu-bank" && residentTotal > totalBudget)
-      throw new Error("Resident frames exceed selected total memory cap");
+      throw new Error(`Resident frames require about ${(residentTotal / 2 ** 30).toFixed(2)} GiB. Choose a larger frame memory cap or fewer decks.`);
     adapters = clips.map((c, i) => {
       const receive = (o: Observation) => {
         if (id !== runId || !playing) return;
-        const now = clock(),
+        const now = sampleTime ?? clock(),
           target = targetAt(schedules[i], now, c.duration);
         // Validate at the audio clock before allowing any texture replacement.
         const direct = o.pts - target.source,
@@ -709,6 +750,8 @@ async function begin() {
       schemaVersion: 3,
       backend,
       count: clips.length,
+      availableVideos: localClips.length || manifest.clips.length,
+      distinctVideos: new Set(clips.map(c => c.sha256)).size,
       resolution: localClips.length ? "custom" : select("resolution").value,
       seed,
       pattern: select("pattern").value,
@@ -727,7 +770,7 @@ async function begin() {
       crossOriginIsolated,
       canvas: [1920, 1260],
       audioClock:
-        "AudioContext.getOutputTimestamp contextTime; fallback currentTime minus outputLatency",
+        "AudioContext.getOutputTimestamp projected to performance.now(), fallback currentTime minus outputLatency",
     };
     settings.cacheBudgetBytes = totalBudget;
     settings.residency =
@@ -757,6 +800,10 @@ async function begin() {
         "Note-on starts four plays; chord notes and note-ons inside active burst coalesce; full mix unchanged";
     }
     settings.schemaVersion = 10;
+    settings.fxWorkload = fxEnabled ? 'pulse-v1' : 'none';
+    settings.fxImmediates = fxImmediates;
+    settings.fxSharedBindings = fxSharedBindings;
+    settings.fxExperimentReference = restoredRun?.fxExperimentReference ?? restoredRun?.file ?? 'manual';
     settings.rampSelection =
       "Per-deck seeded 40% selection of eligible analyzed/MIDI triggers; no overlap; normal playback between ramps";
     settings.rampProfile =
@@ -832,7 +879,15 @@ function tick(now: number) {
   }
   if (isRemap()) {
     const slot = Math.floor(time * 24);
-    if (slot === lastPresentationSlot) {
+    if(slot>lastPresentationSlot+1&&missedFrameLog.length<32){
+      missedFrameLog.push({prior:lastPresentationSlot,current:slot,previousTime:lastSampleTime,time,
+        displayMs:(frameTimes.at(-1)??0)*1000,callbackAgeMs:performance.now()-now});
+    }
+    lastSampleTime=time;
+    // A cut is an additional presentation deadline. Trigger changes can
+    // land after this tick's normal draw but before the next 24 fps frame.
+    const nextCut=programTimes[lastProgramBeat+1]??Infinity;
+    if (slot === lastPresentationSlot && time<nextCut) {
       raf = requestAnimationFrame(tick);
       return;
     }
@@ -862,6 +917,9 @@ function tick(now: number) {
     el("motion-marker").style.left =
       `calc(${((visible.source % 2) / 2) * 100}% - 4px)`;
   }
+  const correct: boolean[] = [];
+  const tolerance = percentile(frameTimes.slice(-60), 0.5) ?? 1/60;
+  sampleTime=time;
   for (let i = 0; i < adapters.length; i++) {
     const target = targetAt(schedules[i], time, clips[i].duration);
     const future = schedules[i].filter(
@@ -893,15 +951,15 @@ function tick(now: number) {
     )
       freezeSeconds[i] += frameTimes.at(-1) ?? 0;
     const h = held[i];
+    correct[i] = false;
     if (h) {
       const direct = h.pts - target.source,
         drift = Math.min(
           Math.abs(direct),
           clips[i].duration - Math.abs(direct),
         );
-      const tolerance =
-        1 / clips[i].fps + (percentile(frameTimes.slice(-60), 0.5) ?? 1 / 60);
-      if (drift > tolerance) {
+      correct[i] = h.generation === target.event.id && drift <= 1 / clips[i].fps + 1 / 60;
+      if (drift > 1 / clips[i].fps + tolerance) {
         badDriftSince[i] ??= time;
         longestBadDrift[i] = Math.max(
           longestBadDrift[i],
@@ -913,8 +971,10 @@ function tick(now: number) {
       el(`deck-${i}`).textContent =
         `${i === pgm ? "PGM · " : ""}Deck ${i + 1} · ${target.event.pattern} · ${target.rate.toFixed(2)}×\nTarget ${target.source.toFixed(3)} · shown ${held[i]?.pts.toFixed(3) ?? "—"}\nUnique ${(unique[i] / Math.max(0.1, time)).toFixed(1)} / ${isRemap() ? 24 : clips[i].fps} output fps · ${clips[i].fps} stored fps`;
   }
-  presenter!.draw(pgm);
-  if (beatIndex > lastProgramBeat) {
+  sampleTime=null;
+  presenter!.draw(pgm, beat);
+  coverage.submit(pgm, held, correct, isRemap()?lastPresentationSlot:undefined);
+  if (beatIndex > lastProgramBeat && time >= programTimes[beatIndex]) {
     const target = targetAt(schedules[pgm], time, clips[pgm].duration),
       h = held[pgm];
     const direct = h ? h.pts - target.source : null;
@@ -922,17 +982,13 @@ function tick(now: number) {
       direct === null
         ? null
         : Math.min(Math.abs(direct), clips[pgm].duration - Math.abs(direct));
-    if (time >= programTimes[beatIndex])
-      programCuts.push({
+    programCuts.push({
         beat: beatIndex,
         scheduled: programTimes[beatIndex] ?? time,
-        submitted: time,
+        selectedAt: time,
+        submitted: clock(),
         deck: pgm,
-        ready:
-          !!h &&
-          h.generation === target.event.id &&
-          error !== null &&
-          error <= 1 / clips[pgm].fps + 1 / 60,
+        ready: correct[pgm],
         sourceError: error,
       });
     lastProgramBeat = beatIndex;
@@ -958,9 +1014,12 @@ function tick(now: number) {
       `Display loop ${(1 / display).toFixed(1)} Hz · ${bank ? "0 active decoders · resident GPU frames" : `${clips.length} active decoders`} · PGM reuses deck ${pgm + 1}\n` +
       scores
         .map((s, i) => {
+          if (isRemap()) {
+            // Bound live HUD work. The saved report still covers the full run.
+            const recent=s.observations.slice(-48).map(o=>Math.abs(o.error)*1000);
+            return `D${i + 1}: ${(unique[i] / Math.max(0.1, time)).toFixed(1)} unique fps · recent p95 ${percentile(recent,.95)?.toFixed(1) ?? "—"}ms`;
+          }
           const r = s.summary(time, display);
-          if (isRemap())
-            return `D${i + 1}: ${(unique[i] / Math.max(0.1, time)).toFixed(1)} unique fps · source error p95 ${r.sourceErrorP95Ms?.toFixed(1) ?? "—"}ms`;
           return `D${i + 1}: on time ${r.onTimePercent.toFixed(1)}% · p95 ${r.p95Ms?.toFixed(1) ?? "—"}ms · missed ${r.missedCuts}`;
         })
         .join("   ");
@@ -999,6 +1058,9 @@ async function finish() {
       0.5,
     ) ?? 1 / 60;
   const stats = adapters.map((a) => a.stats());
+  const gpuRenderer = presenter?.fxStats();
+  if (gpuRenderer && 'validationErrors' in gpuRenderer && gpuRenderer.validationErrors.length)
+    invalid.push('GPU validation failed: ' + gpuRenderer.validationErrors.join('; '));
   const result = {
     kind: "musical-run",
     ...settings,
@@ -1006,6 +1068,7 @@ async function finish() {
     completed: offset >= end,
     invalid: [...new Set(invalid)],
     mainLoopStallsOver100ms: frameTimes.filter((t) => t > 0.1).length,
+    gpuRenderer,
     displayIntervalMs: interval * 1000,
     allDecksReadyMs: readyMs,
     firstCorrectFrameFromLoadMs: firstMs,
@@ -1014,6 +1077,13 @@ async function finish() {
       stats.reduce((sum, s) => sum + Number(s.estimatedCacheBytes ?? 0), 0),
     ),
     programCuts,
+    rack: {
+      ...coverage.report(offset, isRemap() ? 24 : null),
+      missedFrameLog,
+      missedSelections: programTimes.filter(t => t < offset).length - programCuts.length,
+      unreadySelections: programCuts.filter(c => !c.ready).length,
+      lateSelections: programCuts.filter(c => c.submitted - c.scheduled > (isRemap() ? 1 / 24 : interval)).length,
+    },
     observation:
       "source timestamp validation, then common requestAnimationFrame WebGPU submission; not physical scanout",
     decks: scores.map((s, i) => ({
@@ -1033,8 +1103,16 @@ async function finish() {
   controls(false);
   play.disabled = false;
   pause.disabled = true;
+  const rack = result.rack;
+  for (const slot of rack.slots) {
+    el(`deck-${slot.slot - 1}`).textContent =
+      `Deck ${slot.slot} · PGM ${slot.selected ? slot.selectedCorrect + "/" + slot.selected : "unused"}\n` +
+      `Missing ${slot.missing} · off target ${slot.stale}\nRepeated timestamps ${slot.repeatedPts}`;
+  }
   status.textContent =
-    "Run saved. Results include missed cuts; no automatic winner declared.";
+    `${rack.allCorrect}/${rack.submissions} draws on target · ${rack.slots.filter(s => s.selectedCorrect).length}/${clips.length} decks on PGM · ` +
+    `${rack.missedSelections} missed · ${rack.lateSelections} late · ${rack.unreadySelections} unready` +
+    (rack.skippedTicks === null ? "" : ` · ${rack.skippedTicks} skipped ticks`);
   finishRun?.();
   finishRun = null;
   captureState.finished = true;
@@ -1085,9 +1163,7 @@ el("suite").onclick = async () => {
   suiteCancelled = false;
   el<HTMLButtonElement>("suite").disabled = true;
   for (let trial = 0; trial < 3 && !suiteCancelled; trial++)
-    for (const count of [1, 4, 6, 8].filter(
-      (n) => !localClips.length || n <= localClips.length,
-    )) {
+    for (const count of suiteCounts(localClips.length || manifest.clips.length)) {
       const candidates = ["beatsmaxxer", "mediabunny", "gpu-bank"];
       const order = [...candidates.slice(trial), ...candidates.slice(0, trial)];
       for (const backend of order) {
@@ -1097,6 +1173,7 @@ el("suite").onclick = async () => {
         modeControls();
         select("backend").value = backend;
         select("count").value = String(count);
+        if (!["rack","beat"].includes(select("view").value)) select("view").value = "switch";
         select("duration").value = "120";
         select("pattern").value = "midi-stems";
         el<HTMLInputElement>("seed").value = String(42 + trial);
@@ -1123,12 +1200,61 @@ const ready = init().catch((e) => {
   play.disabled = true;
 });
 
+function syncDeckOptions() {
+  const available = localClips.length || manifest.clips.length;
+  for (const option of select("count").options) option.disabled = Number(option.value) > available;
+  const count = Number(select("count").value);
+  for (const option of select("view").options)
+    option.disabled = option.value.startsWith("deck-") && Number(option.value.slice(5)) > count;
+  if (select("view").selectedOptions[0]?.disabled) select("view").value = "switch";
+}
+select("count").addEventListener("change", syncDeckOptions);
+const rackPreset = el<HTMLButtonElement>("rack-preset");
+function rackPlan() {
+  const bytes = localClips.reduce((total, clip) => total + estimatedResidentBytes(clip), 0);
+  const cap = [...select("budget").options].map(o => Number(o.value)).filter(Number.isFinite)
+    .sort((a, b) => a - b).find(mib => mib * 2 ** 20 >= bytes);
+  return { gib: (bytes / 2 ** 30).toFixed(2), cap };
+}
+rackPreset.onclick = () => {
+  if (busy || playing || !localClips.length) return;
+  const { gib, cap } = rackPlan();
+  if (!cap) {
+    status.textContent = `The full rack needs about ${gib} GiB, above the largest frame memory cap. Select fewer decks.`;
+    return;
+  }
+  select("count").value = String(localClips.length);
+  select("mode").value = "remap";
+  select("backend").value = "gpu-bank";
+  select("budget").value = String(cap);
+  select("interpolation").value = "original";
+  select("view").value = "rack";
+  modeControls();
+  syncDeckOptions();
+  const drawer = rackPreset.closest("details");
+  if (drawer) drawer.open = false;
+  status.textContent = `${localClips.length} decks · 24 fps · PGM rotates every second · estimated ${gib} GiB. Press Play to start.`;
+};
 function mediaStatus() {
+  syncDeckOptions();
+  rackPreset.hidden = !localClips.length;
+  const { cap } = rackPlan();
+  rackPreset.textContent = cap
+    ? `Set up ${localClips.length} ${localClips.length === 1 ? "deck" : "decks"} · ${cap >= 1024 ? cap / 1024 + " GiB" : cap + " MiB"} cap`
+    : "Check rack memory";
+  el("media-summary").textContent =
+    `${localClips.length ? localClips.length + (localClips.length === 1 ? " local video" : " local videos") : "8 demo clips"} · ${localAudio ? "local audio" : "Redline"}`;
   el("local-media-status").textContent = localClips.length || localAudio
     ? `${localClips.length ? localClips.length + (localClips.length === 1 ? " local video" : " local videos") : "Demo videos"} · ${localAudio ? "local audio" : "Redline audio"}. Media stays in this page session; never uploaded.`
     : "Demo media ready: 8 Beatsmaxxer clips (720p and 1080p) with the Redline track, MIDI and Essentia analysis, served from prep/fixtures/test-media/benchmark. Choose files to test your own.";
   el("local-bpm-label").hidden = !localAudio;
   select("trigger").disabled = !!localAudio;
+  if (hosted) {
+    el("use-fixtures").textContent = "Clear local media";
+    el("trigger-media").hidden = true;
+    el("media-summary").textContent = [localClips.length ? localClips.length + " MP4 selected" : "Choose 1–12 MP4s", localAudio ? "Audio ready" : "Choose audio"].join(" · ");
+    el("local-media-status").textContent = "Files stay in this browser session. Set the BPM for your audio. The Redline demo is available in the local checkout.";
+  }
 }
 el<HTMLInputElement>("local-videos").onchange = async () => {
   if (busy || playing) return;
@@ -1146,20 +1272,15 @@ el<HTMLInputElement>("local-videos").onchange = async () => {
     }
     localClips.forEach((c) => URL.revokeObjectURL(c.url));
     localClips = clips;
-    const value = String(clips.length);
-    if (!Array.from(select("count").options).some((o) => o.value === value))
-      select("count").add(new Option(value, value));
-    select("count").value = value;
+    select("count").value = String(clips.length);
     select("interpolation").value = "original";
     mediaStatus();
-    status.textContent =
-      chosen.length > MAX_LOCAL_DECKS
-        ? `${chosen.length} videos chosen · using the first ${MAX_LOCAL_DECKS} (one per deck, eight decks max).`
-        : "Local videos ready.";
+    status.textContent = `${clips.length} videos ready · resident bank estimate ${rackPlan().gib} GiB.`;
   } catch (e) {
     // Drop any earlier selection so the status never describes stale clips.
     localClips.forEach((c) => URL.revokeObjectURL(c.url));
     localClips = [];
+    select("count").value = String(manifest.clips.length);
     el<HTMLInputElement>("local-videos").value = "";
     mediaStatus();
     status.textContent = String(e);
@@ -1206,13 +1327,14 @@ el("use-fixtures").onclick = () => {
   if (busy || playing) return;
   localClips.forEach((c) => URL.revokeObjectURL(c.url));
   localClips = [];
+  select("count").value = String(manifest.clips.length);
   localAudio = null;
   localAudioHash = "";
   bufferUrl = "";
   el<HTMLInputElement>("local-videos").value = "";
   el<HTMLInputElement>("local-audio").value = "";
   mediaStatus();
-  status.textContent = "Included media restored.";
+  status.textContent = hosted ? "Local media cleared." : "Included media restored.";
 };
 window.addEventListener("benchmark-leave-lab", () => {
   if (playing || busy) el<HTMLButtonElement>("reset").click();
@@ -1239,6 +1361,7 @@ window.addEventListener('benchmark-reload', async event => {
     if(Array.from(control.options).some(o=>o.value===text))control.value=text;
   };
   set('backend',report.backend);set('mode',report.mode??'cuts');set('count',report.count,true);set('duration',report.duration??report.elapsed,true);
+  set('fx-workload',report.fxWorkload??'none');set('fx-immediates',report.fxImmediates?'on':'off');set('fx-shared-bindings',report.fxSharedBindings?'on':'off');
   set('resolution',report.resolution);set('trigger',report.signal??(report.pattern==='midi-stems'?'midi':'legacy'));set('pattern',report.pattern);
   set('speed',report.action);set('view',report.programView??'switch');set('groove',report.groove??'straight');set('repeats',report.repeatStyle??'fixed');el<HTMLInputElement>('density').value=String(Math.round((report.density??1)*100));set('interpolation',report.interpolation??'original');
   if(report.cacheBudgetBytes)set('budget',report.cacheBudgetBytes/2**20,true);
@@ -1248,6 +1371,10 @@ window.addEventListener('benchmark-reload', async event => {
   if(!custom){localClips.forEach(c=>URL.revokeObjectURL(c.url));localClips=[];el<HTMLInputElement>('local-videos').value='';}
   if(report.signal!=='local-energy'){localAudio=null;localAudioHash='';bufferUrl='';el<HTMLInputElement>('local-audio').value='';}
   restoredRun=report;modeControls();mediaStatus();el<HTMLButtonElement>('tab-lab').click();play.disabled=false;pause.disabled=true;
+  if (hosted && (!custom || report.signal !== 'local-energy')) {
+    status.textContent = "Settings restored. Replaying this reference requires the demo files in the local checkout.";
+    return;
+  }
   status.textContent='Run settings restored. '+(custom||report.signal==='local-energy'?'Reselect matching local media if needed; hashes are checked before playback. ':'Included media is available. ')+ 'Press Play to rerun with the current engine; historical measurements are unchanged.';
 });
 
@@ -1331,6 +1458,7 @@ select("preset").onchange = () => {
   }
   modeControls();
   if (gain) gain.gain.value = Number(el<HTMLInputElement>("volume").value);
+  syncDeckOptions();
   status.textContent = `Preset "${name}" loaded. Press Play.`;
 };
 el("preset-save").onclick = () => {
@@ -1372,6 +1500,7 @@ renderPresets();
         if (id === "mode") modeControls();
         if (id === "volume" && gain) gain.gain.value = Number(value);
       }
+      modeControls();
       if (params.has("capture") || params.has("lab")) el<HTMLButtonElement>("tab-lab").click();
       if (params.has("capture")) {
         const label = (id: string) => select(id).selectedOptions[0]?.textContent?.trim() ?? "";
@@ -1412,3 +1541,30 @@ renderPresets();
     });
   }
 }
+
+// Workspace shortcuts: Space play/pause, F full screen, I stats panel.
+const INSPECTOR_KEY = "frame-lab-inspector";
+function setInspector(open: boolean) {
+  document.body.classList.toggle("inspector-closed", !open);
+  el("toggle-inspector").setAttribute("aria-pressed", String(open));
+  try { localStorage.setItem(INSPECTOR_KEY, open ? "1" : "0"); } catch {}
+}
+try { setInspector(localStorage.getItem(INSPECTOR_KEY) !== "0"); } catch { setInspector(true); }
+el("toggle-inspector").onclick = () => setInspector(document.body.classList.contains("inspector-closed"));
+const toggleFullscreen = () => {
+  if (document.fullscreenElement) void document.exitFullscreen();
+  else void document.querySelector<HTMLElement>(".stage")!.requestFullscreen();
+};
+el("fullscreen").onclick = toggleFullscreen;
+el("reset").addEventListener("click", () => document.body.classList.remove("lab-playing"));
+document.addEventListener("keydown", (e) => {
+  const target = e.target as HTMLElement;
+  if (!document.body.classList.contains("lab-view") || e.ctrlKey || e.metaKey || e.altKey) return;
+  if (target.closest("input, select, textarea, [contenteditable]")) return;
+  if (e.key === "f" || e.key === "F") { e.preventDefault(); toggleFullscreen(); }
+  else if (e.key === "i" || e.key === "I") { e.preventDefault(); el("toggle-inspector").click(); }
+  else if (e.key === " " && target.tagName !== "BUTTON") {
+    e.preventDefault();
+    (playing ? pause : play).click();
+  }
+});

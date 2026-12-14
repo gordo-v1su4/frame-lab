@@ -1,5 +1,13 @@
 # Documentation index
 
+## Current playback guide
+
+- [Patterns, triggers, grooves and program cuts](musical-playback-benchmark.md)
+- [12-deck rack setup, recorded timings and paired tests](beatsmaxxer-rack.md)
+- [GPU renderer controls and the four-way comparison](gpu-renderer-variable-test.md)
+
+## Background and research
+
 Start with the root README, current CONTEXT and ADR-0009. They describe the active Frame Lab benchmark. The evaluation roadmap includes future WebAssembly and cross-hardware research.
 
 Earlier compiled-core decisions, original demo instructions and dated measurements are preserved for provenance. They are not requirements for the public benchmark or universal performance claims. Research notes are dated discovery, not proof of peer-app tests. The agent and workflow documents describe maintainer conventions, not visitor setup.
@@ -25,6 +33,7 @@ Earlier compiled-core decisions, original demo instructions and dated measuremen
 - [Triage Labels](agents/triage-labels.md)
 - [Beatmaxxer follow-up — September 13, 2026](beatmaxxer-follow-up.md)
 - [Playback and WebAssembly research roadmap](evaluation-roadmap.md)
+- [Proposed Browser AI benchmark plan](browser-ai-plan.md) — planning only; canonical spec in Linear.
 - [Multi-video technique scan, October 2026](multi-video-techniques-2026-10.md)
 - [Standalone Frame Lab implementation plan](frame-lab-plan.md)
 - [Frame Lab standalone validation](frame-lab-validation.md)

@@ -1046,7 +1046,7 @@ button,select,input,.settings select,.settings input,.transport button,.media-st
 label { gap:5px; }
 .settings label { margin-bottom:10px; }
 .tabs button { padding:9px 0; }
-#results-table td,#results-table th { padding:7px 10px; font-size:11px; }
+#results-table td,#results-table th,#fx-matrix td,#fx-matrix th { padding:7px 10px; font-size:11px; }
 #results-table td small { margin-top:2px; font-size:9px; }
 #results-table td.best-metric { background:#262626; box-shadow:inset 2px 0 #d4d4d4; font-weight:600; }
 .best-label { display:block; color:#a3a3a3; font:8px ui-monospace,monospace; letter-spacing:1px; margin-top:2px; }
@@ -1110,3 +1110,86 @@ body.capture #screen { height:calc(100vh - 128px); max-height:none; width:auto; 
 /* Fallback for browsers without base-select: keep the checked option gray. */
 option:checked { background:var(--neutral-700); color:#fff; }
 .preset-bar { display:grid; grid-template-columns:1fr auto auto; gap:6px; margin:0 0 12px; }
+
+
+/* ===== Playback lab workspace: fits the window, no page scroll. ===== */
+.tabs { position:sticky; top:0; z-index:5; background:var(--neutral-950); }
+body.lab-view { overflow:hidden; }
+body.lab-view .shell { height:100dvh; display:grid; grid-template-rows:auto auto minmax(0,1fr); max-width:none; padding:0 20px; }
+body.lab-view .intro, body.lab-view .engines, body.lab-view footer, body.lab-view #lab-panel > .section-heading { display:none !important; }
+body.lab-view .tabs { margin-bottom:10px; }
+body.lab-view #lab-panel:not([hidden]) { display:grid; grid-template-rows:auto minmax(0,1fr); gap:10px; min-height:0; padding-bottom:14px; }
+
+/* Media drawer: one line until opened. */
+.media-drawer { border:1px solid var(--neutral-800); border-radius:8px; background:var(--neutral-900); }
+.media-drawer > summary { display:flex; align-items:center; gap:12px; padding:8px 14px; cursor:pointer; list-style:none; font-size:12px; color:var(--neutral-300); }
+.media-drawer > summary::-webkit-details-marker { display:none; }
+.media-drawer-label { font:600 9px/1 ui-monospace,monospace; letter-spacing:.14em; text-transform:uppercase; color:var(--neutral-400); }
+#media-summary { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.media-drawer-action { font-size:11px; color:var(--neutral-400); border:1px solid var(--neutral-700); border-radius:999px; padding:3px 10px; }
+.media-drawer[open] .media-drawer-action { color:var(--neutral-100); border-color:var(--neutral-400); }
+.media-drawer > summary:hover .media-drawer-action { color:var(--neutral-100); border-color:var(--neutral-400); }
+.media-drawer .media-strip { margin:0; border:0; border-top:1px solid var(--neutral-800); border-radius:0 0 8px 8px; }
+
+/* Three columns: settings | stage | inspector, each scrolling on its own. */
+body.lab-view .lab-layout { grid-template-columns:272px minmax(0,1fr) 300px; gap:12px; min-height:0; height:100%; }
+body.lab-view.inspector-closed .lab-layout { grid-template-columns:272px minmax(0,1fr); }
+body.lab-view.inspector-closed .inspector { display:none; }
+body.lab-view .settings { overflow:auto; min-height:0; border-radius:8px; scrollbar-width:thin; }
+body.lab-view .stage { display:grid; grid-template-rows:auto auto auto minmax(0,1fr) auto; gap:8px; min-height:0; }
+body.lab-view .transport { margin:0; padding:8px 10px; border:1px solid var(--neutral-800); border-radius:8px; }
+.transport-buttons { display:flex; gap:6px; flex-wrap:wrap; }
+.transport #play { min-width:92px; font-weight:650; }
+#toggle-inspector[aria-pressed="true"] { background:var(--neutral-700); }
+body.lab-view #status { padding:0 4px; font-size:11px; }
+body.lab-view .beat-strip { border-radius:6px; padding:8px 12px; min-height:0; }
+.screen-wrap { position:relative; min-height:0; display:grid; place-items:center; background:#000; border-radius:8px; overflow:hidden; }
+body.lab-view #screen { width:auto; height:auto; max-width:100%; max-height:100%; aspect-ratio:32/21; display:block; }
+#screen-hint { position:absolute; inset:0; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:8px; pointer-events:none; text-align:center; background:radial-gradient(ellipse at center, #1a1a1a 0%, #000 70%); z-index:1; }
+#screen-hint strong { font-size:22px; font-weight:600; letter-spacing:-.4px; color:var(--neutral-100); }
+#screen-hint span { font-size:12px; color:var(--neutral-400); }
+#screen-hint small { margin-top:10px; font:10px ui-monospace,monospace; letter-spacing:.06em; color:#737373; }
+body.lab-playing #screen-hint { display:none; }
+#run-label { display:none; }
+body.lab-playing:not(.capture) #run-label:not(:empty) {
+  position:absolute; left:10px; top:10px; z-index:1; pointer-events:none;
+  display:block; padding:5px 8px; border-radius:4px;
+  background:#08090ada; color:#e5e7eb; font:600 11px ui-monospace,monospace;
+}
+body.lab-view #live { margin:0; max-height:84px; overflow:auto; padding:8px 12px; font-size:10px; line-height:1.6; border-radius:6px; }
+
+/* Inspector: per-deck stats, actions and diagnostics beside the video. */
+.inspector { display:none; }
+body.lab-view .inspector { display:flex; flex-direction:column; gap:10px; overflow:auto; min-height:0; padding:12px; border:1px solid var(--neutral-800); border-radius:8px; background:var(--neutral-900); scrollbar-width:thin; }
+.inspector-title { margin:0; font:600 9px/1 ui-monospace,monospace; letter-spacing:.14em; text-transform:uppercase; color:var(--neutral-400); }
+body.lab-view #decks { grid-template-columns:1fr 1fr; border-radius:6px; overflow:hidden; }
+body.lab-view #decks > div { padding:7px; font-size:9px; line-height:1.55; }
+body.lab-view .run-actions { flex-direction:column; align-items:stretch; gap:8px; padding:10px; margin:0; border-radius:6px; }
+body.lab-view .run-actions .toolbar { display:grid; grid-template-columns:1fr 1fr; gap:6px; }
+body.lab-view .inspector > .note { font-size:10px; line-height:1.5; margin:0; }
+body.lab-view .inspector details { margin:0; }
+body.lab-view .inspector pre { max-height:260px; overflow:auto; font-size:9px; }
+
+/* Full screen: the stage alone, video as large as possible. */
+.stage:fullscreen { background:#000; padding:12px; display:grid; grid-template-rows:auto auto auto minmax(0,1fr) auto; gap:8px; }
+.stage:fullscreen #screen { width:auto; height:auto; max-width:100%; max-height:100%; aspect-ratio:32/21; }
+.stage:fullscreen .screen-wrap { min-height:0; }
+
+@media (max-width: 1100px) {
+  body.lab-view .lab-layout { grid-template-columns:240px minmax(0,1fr); }
+  body.lab-view .inspector { display:none; }
+}
+@media (max-width: 680px) {
+  body.lab-view { overflow:auto; }
+  body.lab-view .shell { height:auto; display:block; padding:0 16px; }
+  body.lab-view .lab-layout { grid-template-columns:1fr; height:auto; }
+  body.lab-view .inspector { display:flex; }
+}
+body.capture .inspector, body.capture #screen-hint, body.capture .media-drawer { display:none !important; }
+
+@media screen {
+  #fx-matrix td { background:transparent; color:var(--neutral-100); }
+  #fx-matrix tbody tr { background:var(--neutral-900); }
+  #fx-matrix tbody tr:hover { background:var(--neutral-800); }
+  #fx-matrix button { margin-right:8px; min-height:23px; padding:3px 7px; font-size:10px; }
+}

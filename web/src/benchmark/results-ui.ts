@@ -1,4 +1,5 @@
 import {hosted,browserResults} from "./result-storage";
+import { fxExperimentSlots } from './fx-matrix';
 import {
   summarizeRun,
   differences,
@@ -14,6 +15,9 @@ let runs: SavedRun[] = [],
 const columns = [
   ["engine", "Engine"],
   ["state", "Run type"],
+  ["fxWorkload", "FX workload"],
+  ["immediates", "Immediates"],
+  ["sharedBindings", "Shared bindings"],
   ["pattern", "Workload"],
   ["trigger", "Trigger"],
   ["groove", "Groove"],
@@ -24,6 +28,9 @@ const columns = [
   ["p95", "Cut p95"],
   ["missed", "Missed"],
   ["fps", "Unique fps"],
+  ["stalls", "Loop stalls >100ms"],
+  ["freezes", "Freeze seconds"],
+  ["renderCpu", "Render CPU p95"],
   ["preload", "Preload"],
   ["memory", "Frame memory"],
 ] as const;
@@ -33,6 +40,8 @@ const num = (v: unknown, d = 1) =>
   typeof v === "number" && Number.isFinite(v) ? v.toFixed(d) : "—";
 function display(r: ReturnType<typeof summarizeRun>, key: string): string {
   switch (key) {
+    case "renderCpu": return r.renderCpu === null ? '—' : num(r.renderCpu, 3) + ' ms';
+    case "freezes": return r.freezes === null ? '—' : num(r.freezes, 3) + ' s';
     case "onTime":
       return r.onTime === null ? "—" : num(r.onTime) + "%";
     case "p95":
@@ -59,7 +68,9 @@ function rows() {
   const all = [...runs, ...imported].map(summarizeRun);
   // Without history, keep only the newest versioned run per setup.
   const setup = (r: Summary) =>
-    [r.backend, r.mode, r.pattern, r.trigger, r.groove, r.count, r.resolution, r.raw.duration, r.budget].join("|");
+    [r.backend, r.mode, r.pattern, r.trigger, r.groove, r.count, r.resolution, r.raw.duration, r.budget,
+      r.fxWorkload, r.immediates, r.sharedBindings, r.raw.fxExperimentReference ?? '', r.raw.seed,
+      r.raw.audioHash, r.raw.gridHash, JSON.stringify(r.raw.clips?.map((c: any) => c.sha256)), r.raw.userAgent].join("|");
   const newest = new Map<string, Summary>();
   for (const r of all) {
     const prior = newest.get(setup(r));
@@ -124,7 +135,35 @@ function renderStrategies(eligible: Summary[], topRun: Summary | undefined) {
     }
   }
 }
+function renderFxMatrix() {
+  const slots = fxExperimentSlots([...runs, ...imported]);
+  const body = $('fx-matrix').querySelector('tbody')!;
+  body.replaceChildren();
+  $('fx-matrix-note').textContent = slots.length
+    ? `Pulse color v1 · 8 decks · 30 seconds · same media, seed and schedule as reference ${slots[0].reference.id}. This controlled effect is separate from the original blit and the full Beatsmaxxer rack.`
+    : 'A completed eight-deck GPU-bank reference is needed to prepare the four slots. No measurements are invented.';
+  for (const slot of slots) {
+    const tr = document.createElement('tr'), r = slot.measured;
+    for (const value of [slot.label, slot.immediates ? 'On' : 'Off', slot.sharedBindings ? 'On' : 'Off',
+      r ? r.state : 'Not run', r ? display(r, 'onTime') : '—', r ? display(r, 'p95') : '—',
+      r ? display(r, 'missed') : '—', r ? display(r, 'stalls') : '—', r ? display(r, 'freezes') : '—', r ? display(r, 'renderCpu') : '—']) {
+      const td = document.createElement('td'); td.textContent = value; tr.append(td);
+    }
+    const td = document.createElement('td'), button = document.createElement('button');
+    button.textContent = r ? 'Repeat' : 'Set up';
+    button.setAttribute('aria-label', `Set up GPU variable test: ${slot.label}`);
+    button.onclick = () => window.dispatchEvent(new CustomEvent('benchmark-reload', { detail: slot.settings }));
+    td.append(button);
+    if (r?.raw.file) {
+      const link = document.createElement('a'); link.textContent = ' JSON ↗';
+      link.href = '/benchmark-results/' + encodeURIComponent(r.raw.file); td.append(link);
+    }
+    tr.append(td); body.append(tr);
+  }
+}
+
 function render() {
+  renderFxMatrix();
   const data = rows();
   const eligible=data.filter(r=>r.raw.completed&&!r.raw.invalid?.length&&r.mode==='cuts'&&r.raw.schemaVersion);
   const best=new Map<string,number>();
@@ -225,7 +264,7 @@ function render() {
   if (!data.length) {
     const tr = document.createElement("tr"),
       td = document.createElement("td");
-    td.colSpan = 16;
+    td.colSpan = columns.length + 2;
     td.textContent =
       "No matching runs. Change the filters or run a test in Playback lab.";
     tr.append(td);
@@ -285,8 +324,13 @@ async function refresh() {
     render();
   }
 }
+// Each tab keeps its own scroll position, so switching never jumps the page.
+const tabScroll: Record<string, number> = {};
+let currentTab = "results";
 for (const view of ["results", "lab", "method"])
   $("tab-" + view).onclick = () => {
+    tabScroll[currentTab] = scrollY;
+    currentTab = view;
     if (view !== "lab") window.dispatchEvent(new Event("benchmark-leave-lab"));
     document.body.classList.toggle("lab-view", view === "lab");
     for (const v of ["results", "lab", "method"]) {
@@ -294,6 +338,7 @@ for (const view of ["results", "lab", "method"])
       $("tab-" + v).setAttribute("aria-pressed", String(v === view));
     }
     if (view === "results") void refresh();
+    requestAnimationFrame(() => scrollTo(0, view === "lab" ? 0 : tabScroll[view] ?? 0));
   };
 for (const id of ["filter-engine", "filter-mode", "filter-search", "filter-history"])
   $(id).addEventListener("input", render);

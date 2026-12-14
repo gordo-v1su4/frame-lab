@@ -63,7 +63,9 @@ The benchmark is TypeScript with browser media APIs and WebGPU. A dependency may
 
 ## Your own media
 
-Choose one to eight MP4 videos and optionally your own audio file in the media controls. Files are read in the browser; they are not uploaded to the server or persisted by the application. Reloading clears the selection. Browser-supported codecs determine which files can decode.
+Choose one to twelve MP4 videos in the media controls. The hosted build needs your own audio and video. The local checkout also includes eight demo clips and Redline. Files stay in the browser for this session. Reloading clears the selection.
+
+See the [musical playback guide](docs/musical-playback-benchmark.md), [rack measurements](docs/beatsmaxxer-rack.md) and [GPU renderer comparison](docs/gpu-renderer-variable-test.md). Run `bun test` for the isolated unit suites.
 
 Custom audio uses a manually entered BPM and local energy-rise detection. This is not vocal isolation or MIDI transcription. Included demo audio has separate prepared trigger data. Local libmedia playback is not yet enabled.
 
@@ -93,6 +95,6 @@ Results show the latest run per setup by default; tick **Show history** for olde
 
 ## Hosted version and deployment
 
-The Vercel version is a static site built with `bun run scripts/build-site.ts`. No application server or media-upload endpoint is deployed. Reference results and included fixtures are static assets. New measurements are stored in IndexedDB on the visitor's browser and can be exported as JSON; selected video and audio files remain session-only. Browser storage can be cleared by the user or browser, so export important results. The local Bun server continues to save reports to the repository instead.
+The static build includes reference results and fixture metadata. Demo audio and video stay in the local checkout. Hosted measurements live in IndexedDB and can be exported as JSON. The local Bun server saves new reports under `benchmark-results/`, ignored by Git. Build releases from a clean checkout so only the curated reference reports ship.
 
 `vercel.json` declares the build output and benchmark routes. The UI uses TypeScript, HTML and CSS with locally bundled Inter; it is not a React or Svelte app. Playback modules can be integrated behind a Svelte component lifecycle without porting their decoder or GPU logic.

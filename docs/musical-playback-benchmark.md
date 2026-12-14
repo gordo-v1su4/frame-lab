@@ -1,5 +1,32 @@
 # Musical multi-deck comparison
 
+## Set up a repeatable run
+
+In **Playback lab**, choose a backend and start with a 30-second preview. On the public site, open **Change media**, select 1–12 MP4 files and add audio. Enter the BPM for your track. Local audio uses energy changes and a beat grid. For the prepared Redline analysis and MIDI, run `bun run benchmark` from the checkout and use the eight demo clips or choose your own videos.
+
+Keep the tab visible. Repeat with the same seed, clips, audio, deck count, resolution, memory budget and duration. Change one setting per comparison.
+
+## What moves, and when
+
+| Control | Effect |
+| --- | --- |
+| Trigger source | Redline offers all MIDI stems or vocals, synth or bass alone. Compare mix, vocal, drum or combined stem onsets, vocal phrase starts, FFT bands and RMS peaks. |
+| Pattern | Cuts-only lets each deck play continuously while the program switches. Stem repeats use eighth notes for vocals, sixteenths for synth and quarters for bass. Try a fixed subdivision or stutter count to isolate repeat timing. |
+| Repeats and density | Fixed uses the pattern count. Energy mode varies from a single hit through repeats and ratchets. Lower density to thin the trigger stream. |
+| Earlier pattern / audio tests | Compare forward and backward steps, seeded slice jumps, mixed bars, onset bursts, surprise seeks and 32nd or 64th note stress tests. |
+| Program view | Hold one deck to inspect its source. Switch on triggers to follow the musical events. Rotate every second to check rack coverage, or rotate every beat to isolate groove timing. |
+| Time remapping | The speed profile replaces the cut pattern. Compare normal, quarter and third speed with fast ramps and Smash. The soundtrack keeps its original speed. |
+
+### Compare the same cut across grooves
+
+Choose **Rotate every beat · follow groove**. Straight advances one beat per cut. Swing alternates 1⅓ and ⅔ beats. Dotted advances 1½ beats. Varied cycles through those three feels in six-beat blocks. With 120 BPM, the first change falls at 500 ms, about 667 ms or 750 ms respectively. The scheduler follows the measured song grid when beat lengths vary.
+
+The opening selection at zero starts playback. Count changes after that point. An extra draw can land a cut between 24 fps ticks. Check skipped ticks separately, even if the total draw count exceeds 720 in 30 seconds. Submission times exclude display scanout.
+
+See [recorded rack runs](beatsmaxxer-rack.md) and [the four GPU variable combinations](gpu-renderer-variable-test.md).
+
+## Earlier experiments
+
 Current startup: `bun run benchmark`, then open `/benchmark`. Included media is prepared. Sections below retain experiment history; excerpt/preparation instructions apply to earlier runs. Use the [current README](../README.md) for the public workflow.
 The preparation script reads Beatmaxxer media without modifying it. Eight 12-second H264 clips have visible deck/frame identifiers; 720p and 1080p versions use GOP48 at the source cadence. Upscaled variants are explicitly labeled in the manifest. This is a controlled media experiment, not original-file throughput.
 

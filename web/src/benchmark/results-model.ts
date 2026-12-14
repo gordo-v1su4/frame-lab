@@ -37,6 +37,12 @@ export function summarizeRun(r: SavedRun) {
     id: String(r.file ?? r.id ?? ""),
     engine: engineNames[r.backend] ?? String(r.backend ?? "Unknown"),
     backend: r.backend,
+    fxWorkload: r.fxWorkload ?? 'Not recorded',
+    immediates: r.fxImmediates === true ? 'On' : r.fxImmediates === false ? 'Off' : 'Not recorded',
+    sharedBindings: r.fxSharedBindings === true ? 'On' : r.fxSharedBindings === false ? 'Off' : 'Not recorded',
+    renderCpu: finite(r.gpuRenderer?.renderEncodeP95Ms) ? r.gpuRenderer.renderEncodeP95Ms : null,
+    stalls: finite(r.mainLoopStallsOver100ms) ? r.mainLoopStallsOver100ms : null,
+    freezes: worst('unexpectedFreezeSeconds'),
     mode: gate ? "gate" : remap ? "remap" : "cuts",
     pattern: r.action ?? r.pattern ?? "Capability probe",
     trigger: gate
@@ -98,6 +104,7 @@ export function differences(a: SavedRun, b: SavedRun) {
     "interpolation",
     "outputCadenceFps",
     "userAgent",
+    "fxWorkload", "fxImmediates", "fxSharedBindings",
   ];
   const different = keys.filter(
     (k) => JSON.stringify(a[k]) !== JSON.stringify(b[k]),

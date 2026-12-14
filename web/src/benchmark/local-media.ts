@@ -1,15 +1,14 @@
 import { Input, MP4, BlobSource } from "mediabunny";
 import type { Clip } from "./adapters";
 import type { Grid } from "./schedule";
+import { MAX_LOCAL_DECKS } from "./rack";
 export const fingerprint = async (bytes: ArrayBuffer) =>
   Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)))
     .map((b) => b.toString(16).padStart(2, "0"))
     .join("");
-/** The deck preview grid holds eight tiles; extra selected files are ignored. */
-export const MAX_LOCAL_DECKS = 8;
 export async function inspectLocalVideos(files: File[]): Promise<Clip[]> {
   if (!files.length) throw Error("Choose at least one MP4 video.");
-  files = files.slice(0, MAX_LOCAL_DECKS);
+  if (files.length > MAX_LOCAL_DECKS) throw Error(`Choose at most ${MAX_LOCAL_DECKS} videos.`);
   const clips: Clip[] = [];
   try {
     for (const file of files) {

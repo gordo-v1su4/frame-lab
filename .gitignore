@@ -6,6 +6,8 @@ prep/fixtures/test-media/audio/track-excerpt.mp3
 
 # Local scratch
 .scratch/
+# Preserve the tracked reference set. New desktop runs stay local.
+/benchmark-results/*.json
 prep/.env
 
 # Rust spike build artifacts (archived)
